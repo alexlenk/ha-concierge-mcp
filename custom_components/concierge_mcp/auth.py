@@ -26,11 +26,16 @@ def get_secret(entry: ConfigEntry) -> str | None:
 
 
 def extract_bearer_token(header_value: str | None) -> str | None:
-    """Extract the token from an ``Authorization: Bearer <token>`` header."""
+    """Extract the token from an ``Authorization: Bearer <token>`` header.
+
+    The scheme name is matched case-insensitively (RFC 9110, section 11.1),
+    so ``bearer <token>`` works too. Surrounding whitespace is ignored.
+    """
     if not header_value:
         return None
-    scheme, _, token = header_value.partition(" ")
-    if scheme != AUTH_SCHEME or not token:
+    scheme, _, token = header_value.strip().partition(" ")
+    token = token.strip()
+    if scheme.casefold() != AUTH_SCHEME.casefold() or not token:
         return None
     return token
 

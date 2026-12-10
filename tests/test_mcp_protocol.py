@@ -135,6 +135,28 @@ async def test_get_state_does_not_crash_on_missing_entity_id(hass) -> None:
     assert is_error is True
 
 
+@pytest.mark.parametrize("bad", [["lock.front_door"], {"id": "lock.front_door"}, 42])
+async def test_get_state_rejects_non_string_entity_id(hass, bad) -> None:
+    hass.states.async_set("lock.front_door", "locked", {})
+    entry = _entry(hass, [{"entity_id": "lock.front_door", "read": True, "control": False}])
+
+    content, is_error = await mcp_protocol.call_tool(hass, entry, TOOL_GET_STATE, {"entity_id": bad})
+
+    assert is_error is True
+    assert json.loads(content[0].text)["error"] == "invalid_arguments"
+
+
+async def test_get_history_rejects_non_string_entity_id(hass) -> None:
+    entry = _entry(hass, [{"entity_id": "lock.front_door", "read": True, "control": False}])
+
+    content, is_error = await mcp_protocol.call_tool(
+        hass, entry, TOOL_GET_HISTORY, {"entity_id": ["lock.front_door"]}
+    )
+
+    assert is_error is True
+    assert json.loads(content[0].text)["error"] == "invalid_arguments"
+
+
 async def test_get_state_reports_not_found_for_allowed_but_absent_entity(hass) -> None:
     entry = _entry(hass, [{"entity_id": "lock.ghost", "read": True, "control": False}])
     content, is_error = await mcp_protocol.call_tool(

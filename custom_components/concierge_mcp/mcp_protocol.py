@@ -65,6 +65,7 @@ MAX_LISTED_ENTITIES = 50
 def _filter_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in attributes.items() if k not in _LOW_SIGNAL_ATTRIBUTES}
 
+
 GET_STATE_TOOL = types.Tool(
     name=TOOL_GET_STATE,
     description="Get the current state and attributes of an allowlisted entity.",
@@ -134,6 +135,11 @@ def _error_result(code: str, message: str) -> tuple[list[types.TextContent], boo
     return content, True
 
 
+def invalid_arguments(message: str) -> tuple[list[types.TextContent], bool]:
+    """Return an ``invalid_arguments`` tool error (shared with ``http.py``)."""
+    return _error_result("invalid_arguments", message)
+
+
 def _list_entities(hass: HomeAssistant, entry: ConfigEntry) -> tuple[list[types.TextContent], bool]:
     allowed_ids = allowlist.list_allowed(entry, action=CONF_READ)
     truncated = len(allowed_ids) > MAX_LISTED_ENTITIES
@@ -166,8 +172,8 @@ def _get_state(
     hass: HomeAssistant, entry: ConfigEntry, arguments: dict[str, Any]
 ) -> tuple[list[types.TextContent], bool]:
     entity_id = arguments.get("entity_id")
-    if not entity_id:
-        return _error_result("invalid_arguments", "entity_id is required")
+    if not entity_id or not isinstance(entity_id, str):
+        return invalid_arguments("entity_id is required and must be a string")
 
     if not allowlist.is_allowed(entry, entity_id, action=CONF_READ):
         return _error_result(
@@ -197,8 +203,8 @@ async def _get_history(
     hass: HomeAssistant, entry: ConfigEntry, arguments: dict[str, Any]
 ) -> tuple[list[types.TextContent], bool]:
     entity_id = arguments.get("entity_id")
-    if not entity_id:
-        return _error_result("invalid_arguments", "entity_id is required")
+    if not entity_id or not isinstance(entity_id, str):
+        return invalid_arguments("entity_id is required and must be a string")
 
     if not allowlist.is_allowed(entry, entity_id, action=CONF_READ):
         return _error_result(
@@ -207,7 +213,7 @@ async def _get_history(
 
     hours = arguments.get("hours", DEFAULT_HISTORY_HOURS)
     if not isinstance(hours, int) or isinstance(hours, bool) or hours < 1:
-        return _error_result("invalid_arguments", "hours must be a positive integer")
+        return invalid_arguments("hours must be a positive integer")
     clamped = hours > MAX_HISTORY_HOURS
     hours = min(hours, MAX_HISTORY_HOURS)
 

@@ -28,8 +28,19 @@ CF_ACCESS_JWT_ALGORITHM = "RS256"
 CF_ACCESS_JWKS_LIFESPAN_SECONDS = 3600
 
 MCP_SERVER_NAME = "concierge-mcp"
-MCP_SERVER_VERSION = "0.1.1"
-MCP_PROTOCOL_VERSION = "2025-06-18"
+# Must match manifest.json's "version" (tests/test_manifest.py enforces this).
+MCP_SERVER_VERSION = "0.2.0"
+# Newest MCP revision this endpoint answers `initialize` with. Per the spec's
+# version negotiation, an unsupported requested version gets this one back.
+MCP_PROTOCOL_VERSION = "2025-11-25"
+# Every revision `initialize` accepts and echoes back. All of them are
+# handshake-era revisions; this endpoint has nothing to do differently between
+# them for a stateless, tools-only server. The 2026-07-28 revision's
+# `server/discover` probe gets "method not found", which the official SDK
+# client treats as "fall back to `initialize`".
+MCP_SUPPORTED_PROTOCOL_VERSIONS = frozenset(
+    {"2024-11-05", "2025-03-26", "2025-06-18", MCP_PROTOCOL_VERSION}
+)
 
 TOOL_GET_STATE = "get_state"
 TOOL_LIST_ENTITIES = "list_entities"
@@ -42,3 +53,16 @@ ERROR_HISTORY_UNAVAILABLE = "history_unavailable"
 DEFAULT_HISTORY_HOURS = 24
 MAX_HISTORY_HOURS = 168  # 7 days
 MAX_HISTORY_STATES = 100
+
+# Failed-authentication backoff, per client IP (issue #5). Values are
+# deliberately conservative: the guest secret has 256 bits of entropy, so
+# this exists to shed load and noise, not because guessing is realistic.
+RATE_LIMIT_MAX_FAILURES = 10
+RATE_LIMIT_WINDOW_SECONDS = 600
+RATE_LIMIT_INITIAL_BLOCK_SECONDS = 60
+RATE_LIMIT_MAX_BLOCK_SECONDS = 900
+# An IP with no failures for this long starts again from the initial block.
+RATE_LIMIT_FORGET_AFTER_SECONDS = 3600
+# Upper bound on how many client IPs are tracked at once, so a spray from
+# many addresses can't grow memory without limit.
+RATE_LIMIT_MAX_TRACKED_CLIENTS = 10_000

@@ -55,13 +55,23 @@ def _entry(hass, *, team_domain: str | None = None, aud: str | None = None) -> M
     return entry
 
 
-def _sign(private_pem: bytes, *, aud: str = AUD, exp_delta: int = 300) -> str:
-    return jwt.encode(
-        {"aud": aud, "sub": "operator@example.com", "exp": int(time.time()) + exp_delta},
-        private_pem,
-        algorithm="RS256",
-        headers={"kid": "test-key"},
-    )
+ISSUER = f"https://{TEAM_DOMAIN}.cloudflareaccess.com"
+_OMIT = object()
+
+
+def _sign(
+    private_pem: bytes,
+    *,
+    aud: str = AUD,
+    exp_delta: int | None = 300,
+    iss: object = ISSUER,
+) -> str:
+    claims: dict = {"aud": aud, "sub": "operator@example.com"}
+    if exp_delta is not None:
+        claims["exp"] = int(time.time()) + exp_delta
+    if iss is not _OMIT:
+        claims["iss"] = iss
+    return jwt.encode(claims, private_pem, algorithm="RS256", headers={"kid": "test-key"})
 
 
 def _patched_signing_key(public_pem: bytes):
@@ -202,3 +212,67 @@ async def test_verify_jwt_rejects_wrong_signing_key(hass, keypair) -> None:
 
     with _patched_signing_key(other_public_pem):
         assert await cloudflare_access.verify_jwt(hass, entry, token) is False
+
+
+async def test_verify_jwt_rejects_wrong_issuer(hass, keypair) -> None:
+    """Cloudflare's guidance: ``iss`` must be this team's URL exactly."""
+    private_pem, public_pem = keypair
+    entry = _entry(hass, team_domain=TEAM_DOMAIN, aud=AUD)
+    token = _sign(private_pem, iss="https://otherteam.cloudflareaccess.com")
+
+    with _patched_signing_key(public_pem):
+        assert await cloudflare_access.verify_jwt(hass, entry, token) is False
+
+
+async def test_verify_jwt_rejects_token_without_issuer(hass, keypair) -> None:
+    private_pem, public_pem = keypair
+    entry = _entry(hass, team_domain=TEAM_DOMAIN, aud=AUD)
+    token = _sign(private_pem, iss=_OMIT)
+
+    with _patched_signing_key(public_pem):
+        assert await cloudflare_access.verify_jwt(hass, entry, token) is False
+
+
+async def test_verify_jwt_rejects_token_without_expiry(hass, keypair) -> None:
+    """A token with no ``exp`` would never expire; Access always sets one."""
+    private_pem, public_pem = keypair
+    entry = _entry(hass, team_domain=TEAM_DOMAIN, aud=AUD)
+    token = _sign(private_pem, exp_delta=None)
+
+    with _patched_signing_key(public_pem):
+        assert await cloudflare_access.verify_jwt(hass, entry, token) is False
+
+
+async def test_verify_jwt_rejects_not_yet_valid_token(hass, keypair) -> None:
+    private_pem, public_pem = keypair
+    entry = _entry(hass, team_domain=TEAM_DOMAIN, aud=AUD)
+    token = jwt.encode(
+        {
+            "aud": AUD,
+            "iss": ISSUER,
+            "exp": int(time.time()) + 600,
+            "nbf": int(time.time()) + 300,
+        },
+        private_pem,
+        algorithm="RS256",
+        headers={"kid": "test-key"},
+    )
+
+    with _patched_signing_key(public_pem):
+        assert await cloudflare_access.verify_jwt(hass, entry, token) is False
+
+
+@pytest.mark.parametrize(
+    "raw", ["myteam", "myteam.cloudflareaccess.com", "https://myteam.cloudflareaccess.com/"]
+)
+async def test_verify_jwt_accepts_valid_token_for_every_team_domain_form(
+    hass, keypair, raw
+) -> None:
+    """The expected issuer is built from the normalized team name, so every
+    form the options flow accepts must still verify (#24)."""
+    private_pem, public_pem = keypair
+    entry = _entry(hass, team_domain=raw, aud=AUD)
+    token = _sign(private_pem)
+
+    with _patched_signing_key(public_pem):
+        assert await cloudflare_access.verify_jwt(hass, entry, token) is True

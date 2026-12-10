@@ -16,9 +16,9 @@ who has never touched this feature is not newly exposed by it.
 Cloudflare Access injects a signed RS256 JWT into the
 ``Cf-Access-Jwt-Assertion`` header of every request it forwards once a
 user completes its OAuth login. Verifying the signature against Access's
-own published keys and checking the token's ``aud`` claim against this
-specific Access Application's AUD tag is what scopes it to only this
-endpoint — the same isolation property the guest secret exists for,
+own published keys, the ``iss`` claim against the team's URL, and the
+``aud`` claim against this specific Access Application's AUD tag is what
+scopes it to only this endpoint — the same isolation property the guest secret exists for,
 via a different, better-suited credential for an interactive human client.
 """
 from __future__ import annotations
@@ -78,10 +78,15 @@ def get_config(entry: ConfigEntry) -> tuple[str | None, str | None]:
     )
 
 
+def _issuer(team_domain: str) -> str:
+    """Return the ``iss`` value Cloudflare Access puts in this team's tokens."""
+    return f"https://{team_domain}.cloudflareaccess.com"
+
+
 def _get_jwks_client(team_domain: str) -> PyJWKClient:
     client = _jwks_clients.get(team_domain)
     if client is None:
-        jwks_url = f"https://{team_domain}.cloudflareaccess.com/cdn-cgi/access/certs"
+        jwks_url = f"{_issuer(team_domain)}/cdn-cgi/access/certs"
         client = PyJWKClient(
             jwks_url, cache_keys=True, lifespan=CF_ACCESS_JWKS_LIFESPAN_SECONDS
         )
@@ -109,11 +114,17 @@ async def verify_jwt(
         signing_key = await hass.async_add_executor_job(
             client.get_signing_key_from_jwt, header_value
         )
+        # Cloudflare's validation guidance: besides the signature, `aud` must
+        # name this Access application, `iss` must be this team's URL exactly,
+        # and `exp`/`nbf` must hold. PyJWT checks exp/nbf whenever present;
+        # "require" makes a token without exp, iss or aud fail outright.
         jwt.decode(
             header_value,
             signing_key.key,
             algorithms=[CF_ACCESS_JWT_ALGORITHM],
             audience=aud,
+            issuer=_issuer(team_domain),
+            options={"require": ["exp", "iss", "aud"]},
         )
     except jwt.PyJWTError as err:
         # This path is off by default and requires two explicit config

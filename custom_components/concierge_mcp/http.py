@@ -25,6 +25,9 @@ raises a transport exception that tears down the entire session; the user
 sees "couldn't connect to the server" and never sees the actual error.
 Home Assistant's own ``mcp_server`` behaves the same way. Only genuinely
 malformed input (unparseable body, not a JSON-RPC envelope) gets a 4xx.
+
+Repeated failed authentication from one client IP is answered with 429 for
+a growing period (``rate_limit.py``, issue #5).
 """
 from __future__ import annotations
 
@@ -45,25 +48,27 @@ from .const import (
     MCP_PROTOCOL_VERSION,
     MCP_SERVER_NAME,
     MCP_SERVER_VERSION,
+    MCP_SUPPORTED_PROTOCOL_VERSIONS,
 )
+from .rate_limit import AuthRateLimiter
 
 _LOGGER = logging.getLogger(__name__)
-
-# Protocol versions this endpoint can speak. Defined here rather than in
-# const.py so this module stays self-contained: `initialize` echoes the
-# client's requested version when it appears here (per the spec's version
-# negotiation) instead of unconditionally answering with our own.
-_SUPPORTED_PROTOCOL_VERSIONS = frozenset(
-    {"2024-11-05", "2025-03-26", MCP_PROTOCOL_VERSION}
-)
 
 _JSONRPC_PARSE_ERROR = -32700
 _JSONRPC_INVALID_REQUEST = -32600
 _JSONRPC_METHOD_NOT_FOUND = -32601
+_JSONRPC_INVALID_PARAMS = -32602
 
 
 def _get_config_entry(hass: HomeAssistant) -> ConfigEntry | None:
-    entries = hass.config_entries.async_entries(DOMAIN)
+    """Return this integration's config entry, only while it is loaded.
+
+    ``async_loaded_entries`` (as upstream ``mcp_server`` uses) excludes
+    disabled, ignored, failed and unloaded entries. ``async_entries`` does
+    not: with it, disabling the integration in the UI left this endpoint —
+    which stays registered for the life of the process — fully working.
+    """
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
     return entries[0] if entries else None
 
 
@@ -74,6 +79,11 @@ class ConciergeMCPView(HomeAssistantView):
     name = "api:concierge_mcp"
     requires_auth = False
 
+    def __init__(self) -> None:
+        # One limiter for the life of the process (the view is registered
+        # once, in async_setup), so an entry reload doesn't reset it.
+        self.rate_limiter = AuthRateLimiter()
+
     async def post(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app[KEY_HASS]
         entry = _get_config_entry(hass)
@@ -81,13 +91,26 @@ class ConciergeMCPView(HomeAssistantView):
         if entry is None:
             return web.json_response({"error": "not_configured"}, status=503)
 
+        client = request.remote or "unknown"
+        retry_after = self.rate_limiter.retry_after(client)
+        if retry_after is not None:
+            # No credential is evaluated while blocked, so a blocked client
+            # can't keep guessing.
+            return web.json_response(
+                {"error": "too_many_requests", "retry_after": retry_after},
+                status=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+
         authenticated = auth.verify_secret(
             entry, request.headers.get(HEADER_AUTHORIZATION)
         ) or await cloudflare_access.verify_jwt(
             hass, entry, request.headers.get(HEADER_CF_ACCESS_JWT)
         )
         if not authenticated:
+            self.rate_limiter.record_failure(client)
             return web.json_response({"error": "unauthorized"}, status=401)
+        self.rate_limiter.record_success(client)
 
         try:
             body = await request.json()
@@ -104,19 +127,35 @@ class ConciergeMCPView(HomeAssistantView):
 
         request_id = body.get("id")
         method = body.get("method")
-        params = body.get("params") or {}
 
-        # A JSON-RPC notification has no "id" and MUST NOT be answered with a
-        # response body — any notification (not just notifications/initialized)
-        # gets a bare 202, including ones this server doesn't know about.
-        if request_id is None and isinstance(method, str) and method.startswith("notifications/"):
+        # Only a JSON-RPC *request* (a method and an id) gets a response body.
+        # A notification (a method, no id) and a response the client sends
+        # back (result or error, no method) MUST get a bare 202, whatever the
+        # method — upstream mcp_server does the same. MCP forbids a null id on
+        # requests, so a null id counts as no id.
+        if "method" not in body:
+            if "result" in body or "error" in body:
+                return web.Response(status=202)
+            return _jsonrpc_error(request_id, _JSONRPC_INVALID_REQUEST, "Invalid Request", status=400)
+        if request_id is None:
             return web.Response(status=202)
+
+        if not isinstance(method, str):
+            return _jsonrpc_error(request_id, _JSONRPC_INVALID_REQUEST, "Invalid Request")
+
+        params = body.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return _jsonrpc_error(
+                request_id, _JSONRPC_INVALID_PARAMS, "Invalid params: params must be an object"
+            )
 
         if method == "initialize":
             requested = params.get("protocolVersion")
             negotiated = (
                 requested
-                if requested in _SUPPORTED_PROTOCOL_VERSIONS
+                if isinstance(requested, str) and requested in MCP_SUPPORTED_PROTOCOL_VERSIONS
                 else MCP_PROTOCOL_VERSION
             )
             return _jsonrpc_result(
@@ -145,8 +184,19 @@ class ConciergeMCPView(HomeAssistantView):
 
         if method == "tools/call":
             name = params.get("name")
+            if not isinstance(name, str):
+                return _jsonrpc_error(
+                    request_id, _JSONRPC_INVALID_PARAMS, "Invalid params: name must be a string"
+                )
             arguments = params.get("arguments")
-            content, is_error = await mcp_protocol.call_tool(hass, entry, name, arguments)
+            if arguments is not None and not isinstance(arguments, dict):
+                # Reported as a tool execution error, not a protocol error,
+                # so the model sees it and can correct itself (MCP 2025-11-25).
+                content, is_error = mcp_protocol.invalid_arguments(
+                    "arguments must be a JSON object"
+                )
+            else:
+                content, is_error = await mcp_protocol.call_tool(hass, entry, name, arguments)
             return _jsonrpc_result(
                 request_id,
                 {
