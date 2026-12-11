@@ -28,6 +28,13 @@ malformed input (unparseable body, not a JSON-RPC envelope) gets a 4xx.
 
 Repeated failed authentication from one client IP is answered with 429 for
 a growing period (``rate_limit.py``, issue #5).
+
+Two transport-level checks the MCP Streamable HTTP spec requires (issue
+#51): a present but unknown ``Origin`` gets 403 (``origin.py``), and an
+``MCP-Protocol-Version`` header naming a revision this server doesn't speak
+gets 400 with a JSON-RPC -32022 error listing the supported ones, as the
+official MCP SDK server answers. ``initialize`` is exempt from the header
+check, and a missing header is accepted (the spec then assumes 2025-03-26).
 """
 from __future__ import annotations
 
@@ -39,12 +46,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 
-from . import auth, cloudflare_access, mcp_protocol
+from . import auth, cloudflare_access, mcp_protocol, origin
 from .const import (
     API_URL,
     DOMAIN,
     HEADER_AUTHORIZATION,
     HEADER_CF_ACCESS_JWT,
+    HEADER_MCP_PROTOCOL_VERSION,
+    HEADER_ORIGIN,
     MCP_PROTOCOL_VERSION,
     MCP_SERVER_NAME,
     MCP_SERVER_VERSION,
@@ -58,6 +67,14 @@ _JSONRPC_PARSE_ERROR = -32700
 _JSONRPC_INVALID_REQUEST = -32600
 _JSONRPC_METHOD_NOT_FOUND = -32601
 _JSONRPC_INVALID_PARAMS = -32602
+# MCP 2026-07-28's "unsupported protocol version" code. The official SDK
+# server (mcp 2.x) answers an unknown MCP-Protocol-Version header with it, at
+# HTTP 400, and its client then falls back to `initialize`.
+_JSONRPC_UNSUPPORTED_PROTOCOL_VERSION = -32022
+
+# Rejected origins are logged once each, up to this many, so a misconfigured
+# browser client is easy to diagnose without letting a caller flood the log.
+_MAX_LOGGED_ORIGINS = 100
 
 
 def _get_config_entry(hass: HomeAssistant) -> ConfigEntry | None:
@@ -83,6 +100,7 @@ class ConciergeMCPView(HomeAssistantView):
         # One limiter for the life of the process (the view is registered
         # once, in async_setup), so an entry reload doesn't reset it.
         self.rate_limiter = AuthRateLimiter()
+        self._logged_origins: set[str] = set()
 
     async def post(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app[KEY_HASS]
@@ -90,6 +108,17 @@ class ConciergeMCPView(HomeAssistantView):
 
         if entry is None:
             return web.json_response({"error": "not_configured"}, status=503)
+
+        request_origin = request.headers.get(HEADER_ORIGIN)
+        if not origin.is_allowed(hass, entry, request_origin):
+            self._log_rejected_origin(request_origin)
+            return web.json_response(
+                {
+                    "error": "forbidden_origin",
+                    "message": "This Origin is not allowed to call this endpoint",
+                },
+                status=403,
+            )
 
         client = request.remote or "unknown"
         retry_after = self.rate_limiter.retry_after(client)
@@ -127,6 +156,14 @@ class ConciergeMCPView(HomeAssistantView):
 
         request_id = body.get("id")
         method = body.get("method")
+
+        header_version = request.headers.get(HEADER_MCP_PROTOCOL_VERSION)
+        if (
+            header_version is not None
+            and method != "initialize"
+            and header_version not in MCP_SUPPORTED_PROTOCOL_VERSIONS
+        ):
+            return _unsupported_protocol_version(request_id, header_version)
 
         # Only a JSON-RPC *request* (a method and an id) gets a response body.
         # A notification (a method, no id) and a response the client sends
@@ -217,6 +254,18 @@ class ConciergeMCPView(HomeAssistantView):
 
         return _jsonrpc_error(request_id, _JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
 
+    def _log_rejected_origin(self, request_origin: str | None) -> None:
+        key = str(request_origin)
+        if key in self._logged_origins or len(self._logged_origins) >= _MAX_LOGGED_ORIGINS:
+            return
+        self._logged_origins.add(key)
+        _LOGGER.warning(
+            "Rejected a request from Origin %r with 403. If this is a client you "
+            "use, add its origin under the integration's options, "
+            "\"Allowed browser origins\"",
+            request_origin,
+        )
+
     async def get(self, request: web.Request) -> web.Response:
         """Reject the optional server-initiated SSE stream with 405.
 
@@ -257,6 +306,31 @@ def _to_wire(model: Any) -> dict[str, Any]:
 
 def _jsonrpc_result(request_id: Any, result: dict[str, Any]) -> web.Response:
     return web.json_response({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def _unsupported_protocol_version(request_id: Any, requested: str) -> web.Response:
+    """HTTP 400 with the -32022 error the official MCP SDK server sends.
+
+    The spec requires 400 for an unsupported MCP-Protocol-Version. The
+    official client reads the JSON-RPC error out of a 4xx body, sees that
+    ``supported`` lists only handshake-era revisions, and falls back to
+    ``initialize`` instead of failing the connection.
+    """
+    return web.json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {
+                "code": _JSONRPC_UNSUPPORTED_PROTOCOL_VERSION,
+                "message": "Unsupported protocol version",
+                "data": {
+                    "supported": sorted(MCP_SUPPORTED_PROTOCOL_VERSIONS),
+                    "requested": requested,
+                },
+            },
+        },
+        status=400,
+    )
 
 
 def _jsonrpc_error(

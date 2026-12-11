@@ -42,10 +42,13 @@ async def _setup_entry(
     secret: str = "correct-secret",
     entities: list | None = None,
     cf_access: dict | None = None,
+    allowed_origins: list[str] | None = None,
 ) -> MockConfigEntry:
     options = {"entities": entities if entities is not None else ENTITIES}
     if cf_access:
         options.update(cf_access)
+    if allowed_origins is not None:
+        options["allowed_origins"] = allowed_origins
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={"secret": secret},
@@ -535,10 +538,9 @@ async def test_initialize_with_non_string_protocol_version_falls_back(
     assert (await resp.json())["result"]["protocolVersion"] == MCP_PROTOCOL_VERSION
 
 
-async def test_server_discover_probe_gets_method_not_found(hass, hass_client_no_auth) -> None:
-    """MCP 2026-07-28 clients probe ``server/discover`` first and fall back
-    to ``initialize`` on a JSON-RPC error. That only works if the probe gets
-    an HTTP 200 carrying -32601, not a transport-level failure."""
+async def test_server_discover_without_version_header_gets_method_not_found(
+    hass, hass_client_no_auth
+) -> None:
     await _setup_entry(hass)
     client = await hass_client_no_auth()
 
@@ -546,6 +548,84 @@ async def test_server_discover_probe_gets_method_not_found(hass, hass_client_no_
 
     assert resp.status == 200
     assert (await resp.json())["error"]["code"] == -32601
+
+
+async def test_modern_discover_probe_gets_unsupported_protocol_version(
+    hass, hass_client_no_auth
+) -> None:
+    """MCP 2026-07-28 clients probe ``server/discover`` with that version in
+    MCP-Protocol-Version. The spec requires 400 for an unsupported version;
+    the body is the -32022 error the official SDK server sends, whose
+    ``supported`` list makes the official client fall back to ``initialize``
+    (issue #51)."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL,
+        json=_rpc("server/discover", {}, request_id=7),
+        headers={**AUTH, "MCP-Protocol-Version": "2026-07-28"},
+    )
+
+    assert resp.status == 400
+    body = await resp.json()
+    assert body["id"] == 7
+    assert body["error"]["code"] == -32022
+    assert body["error"]["data"] == {
+        "supported": ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"],
+        "requested": "2026-07-28",
+    }
+
+
+@pytest.mark.parametrize("version", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
+async def test_supported_protocol_version_header_is_accepted(
+    hass, hass_client_no_auth, version
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json=_rpc("tools/list"), headers={**AUTH, "MCP-Protocol-Version": version}
+    )
+
+    assert resp.status == 200
+    assert "result" in await resp.json()
+
+
+async def test_initialize_is_exempt_from_protocol_version_header(
+    hass, hass_client_no_auth
+) -> None:
+    """The header only means something after negotiation, so ``initialize``
+    is answered whatever it says (as the official SDK server does)."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL,
+        json=_rpc("initialize", {"protocolVersion": "2025-11-25"}),
+        headers={**AUTH, "MCP-Protocol-Version": "2026-07-28"},
+    )
+
+    assert resp.status == 200
+    assert (await resp.json())["result"]["protocolVersion"] == "2025-11-25"
+
+
+async def test_notification_with_unsupported_protocol_version_gets_400(
+    hass, hass_client_no_auth
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL,
+        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers={**AUTH, "MCP-Protocol-Version": "1999-01-01"},
+    )
+
+    assert resp.status == 400
+    body = await resp.json()
+    assert body["id"] is None
+    assert body["error"]["code"] == -32022
 
 
 @pytest.mark.parametrize("params", [[1], "x", 5, True])
@@ -714,3 +794,86 @@ async def test_block_expires(hass, hass_client_no_auth) -> None:
         resp = await client.post(API_URL, json=_rpc("ping"), headers=AUTH)
 
     assert resp.status == 200
+
+
+async def test_request_without_origin_is_allowed(hass, hass_client_no_auth) -> None:
+    """Server-side clients send no Origin; nothing changes for them."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json=_rpc("ping"), headers=AUTH)
+
+    assert resp.status == 200
+
+
+async def test_unknown_origin_gets_403_before_authentication(
+    hass, hass_client_no_auth, caplog
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+    evil = {"Origin": "https://evil.example.com"}
+
+    resp = await client.post(API_URL, json=_rpc("ping"), headers={**AUTH, **evil})
+    assert resp.status == 403
+    assert (await resp.json())["error"] == "forbidden_origin"
+
+    # Rejected before credentials are looked at: a wrong secret from a
+    # forbidden origin is not a failed login and can't trip the 429 block.
+    for _ in range(RATE_LIMIT_MAX_FAILURES + 1):
+        resp = await client.post(
+            API_URL, json=_rpc("ping"), headers={"Authorization": "Bearer nope", **evil}
+        )
+        assert resp.status == 403
+    assert (await client.post(API_URL, json=_rpc("ping"), headers=AUTH)).status == 200
+
+    # Logged once, naming the origin, not once per request.
+    rejected = [r for r in caplog.records if "evil.example.com" in r.getMessage()]
+    assert len(rejected) == 1
+
+
+async def test_null_origin_gets_403(hass, hass_client_no_auth) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json=_rpc("ping"), headers={**AUTH, "Origin": "null"})
+
+    assert resp.status == 403
+
+
+async def test_home_assistant_external_url_origin_is_allowed(hass, hass_client_no_auth) -> None:
+    hass.config.external_url = "https://ha.example.com"
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json=_rpc("ping"), headers={**AUTH, "Origin": "https://ha.example.com"}
+    )
+
+    assert resp.status == 200
+
+
+async def test_configured_origin_is_allowed(hass, hass_client_no_auth) -> None:
+    await _setup_entry(hass, allowed_origins=["http://localhost:6274"])
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json=_rpc("ping"), headers={**AUTH, "Origin": "http://localhost:6274"}
+    )
+
+    assert resp.status == 200
+
+
+async def test_rejected_origin_logging_is_bounded(hass, hass_client_no_auth, caplog) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    with patch("custom_components.concierge_mcp.http._MAX_LOGGED_ORIGINS", 1):
+        for host in ("one", "two"):
+            resp = await client.post(
+                API_URL, json=_rpc("ping"), headers={**AUTH, "Origin": f"https://{host}.example"}
+            )
+            assert resp.status == 403
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("one.example" in m for m in messages)
+    assert not any("two.example" in m for m in messages)

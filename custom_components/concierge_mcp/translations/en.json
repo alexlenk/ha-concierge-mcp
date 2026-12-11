@@ -21,7 +21,8 @@
         "menu_options": {
           "entities": "Manage exposed entities",
           "regenerate_secret": "Regenerate guest secret",
-          "cloudflare_access": "Configure Cloudflare Access sign-in (optional)"
+          "cloudflare_access": "Configure Cloudflare Access sign-in (optional)",
+          "allowed_origins": "Allowed browser origins (optional)"
         }
       },
       "entities": {
@@ -43,7 +44,17 @@
           "cf_access_team_domain": "Cloudflare Access team domain (e.g. myteam — the full hostname or URL Cloudflare shows also works)",
           "cf_access_aud": "Access Application AUD tag"
         }
+      },
+      "allowed_origins": {
+        "title": "Allowed browser origins (optional)",
+        "description": "Only needed for MCP clients that run in a web browser on another site. Requests without an Origin header (chatbot backends and other server-side clients) and requests from this Home Assistant's own internal or external URL are always allowed; any other browser origin is rejected with 403. Enter each origin as scheme and host, for example {example_remote} or {example_local}.",
+        "data": {
+          "allowed_origins": "Allowed origins"
+        }
       }
+    },
+    "error": {
+      "invalid_origin": "Not an http(s) origin: {invalid}. Use the form https://host or https://host:port."
     }
   }
 }

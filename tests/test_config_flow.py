@@ -6,6 +6,7 @@ from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.concierge_mcp.const import (
+    CONF_ALLOWED_ORIGINS,
     CONF_CF_ACCESS_AUD,
     CONF_CF_ACCESS_TEAM_DOMAIN,
     CONF_ENTITIES,
@@ -168,3 +169,76 @@ async def test_options_flow_steps_do_not_clobber_each_other(hass) -> None:
     # Editing the allowlist again didn't wipe the Cloudflare Access config.
     assert entry.options[CONF_CF_ACCESS_TEAM_DOMAIN] == "myteam"
     assert entry.options[CONF_CF_ACCESS_AUD] == "test-aud-tag"
+
+
+async def _open_allowed_origins(hass, entry):
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "allowed_origins"}
+    )
+    assert result["step_id"] == "allowed_origins"
+    return result
+
+
+async def test_options_flow_stores_normalized_allowed_origins(hass) -> None:
+    entry = await _setup_entry(hass)
+    result = await _open_allowed_origins(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_ALLOWED_ORIGINS: [
+                "https://Inspector.example.com:443/",
+                "http://localhost:6274",
+                "https://inspector.example.com",  # duplicate once normalized
+                "   ",
+            ]
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    assert entry.options[CONF_ALLOWED_ORIGINS] == [
+        "https://inspector.example.com",
+        "http://localhost:6274",
+    ]
+    # Other options survive (async_create_entry replaces options wholesale).
+    assert entry.options[CONF_ENTITIES] == []
+
+
+async def test_options_flow_rejects_invalid_allowed_origins(hass) -> None:
+    entry = await _setup_entry(hass)
+    result = await _open_allowed_origins(hass, entry)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_ALLOWED_ORIGINS: ["https://ok.example.com", "null", "ftp://files.example.com"]},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_ALLOWED_ORIGINS: "invalid_origin"}
+    assert result["description_placeholders"]["invalid"] == "null, ftp://files.example.com"
+    assert CONF_ALLOWED_ORIGINS not in entry.options
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_ALLOWED_ORIGINS: ["https://ok.example.com"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_ALLOWED_ORIGINS] == ["https://ok.example.com"]
+
+
+async def test_options_flow_clears_allowed_origins(hass) -> None:
+    entry = await _setup_entry(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_ALLOWED_ORIGINS: ["https://ok.example.com"]}
+    )
+    result = await _open_allowed_origins(hass, entry)
+
+    # Removing every entry in the UI submits an empty list. (Leaving the field
+    # out entirely would fall back to its default, the current list.)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_ALLOWED_ORIGINS: []}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_ALLOWED_ORIGINS] == []

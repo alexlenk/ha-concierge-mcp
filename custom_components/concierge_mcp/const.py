@@ -13,6 +13,12 @@ DEFAULT_NAME = "Concierge MCP Server"
 API_URL = "/api/concierge_mcp"
 
 HEADER_AUTHORIZATION = "Authorization"
+HEADER_ORIGIN = "Origin"
+HEADER_MCP_PROTOCOL_VERSION = "MCP-Protocol-Version"
+
+# Extra browser origins allowed to call this endpoint, besides Home
+# Assistant's own internal/external URL (issue #51, origin.py).
+CONF_ALLOWED_ORIGINS = "allowed_origins"
 AUTH_SCHEME = "Bearer"
 
 SECRET_BYTES = 32
@@ -29,15 +35,17 @@ CF_ACCESS_JWKS_LIFESPAN_SECONDS = 3600
 
 MCP_SERVER_NAME = "concierge-mcp"
 # Must match manifest.json's "version" (tests/test_manifest.py enforces this).
-MCP_SERVER_VERSION = "0.2.1"
+MCP_SERVER_VERSION = "0.3.0"
 # Newest MCP revision this endpoint answers `initialize` with. Per the spec's
 # version negotiation, an unsupported requested version gets this one back.
 MCP_PROTOCOL_VERSION = "2025-11-25"
-# Every revision `initialize` accepts and echoes back. All of them are
+# Every revision `initialize` accepts and echoes back, and every value the
+# MCP-Protocol-Version header may carry on later requests. All of them are
 # handshake-era revisions; this endpoint has nothing to do differently between
-# them for a stateless, tools-only server. The 2026-07-28 revision's
-# `server/discover` probe gets "method not found", which the official SDK
-# client treats as "fall back to `initialize`".
+# them for a stateless, tools-only server. A 2026-07-28 client probes
+# `server/discover` with that version in the header and gets HTTP 400 with a
+# -32022 error listing these versions, which the official SDK client treats
+# as "fall back to `initialize`" (issue #51).
 MCP_SUPPORTED_PROTOCOL_VERSIONS = frozenset(
     {"2024-11-05", "2025-03-26", "2025-06-18", MCP_PROTOCOL_VERSION}
 )

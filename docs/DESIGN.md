@@ -151,7 +151,9 @@ propose it as an alternative.
   crash, not a silent no-op).
 - **FR-4**: v1 tools are read-only:
   - `get_state(entity_id)` — returns state + allowed attributes for one
-    allowlisted entity.
+    allowlisted entity, plus `last_changed` and `last_updated` as ISO 8601
+    timestamps (since 0.3.0, #54; same fields as ha-dev-tools' state
+    serialization).
   - `list_entities()` — returns the allowlisted entities and their
     friendly names, so the client can discover what's available without
     hardcoding IDs.
@@ -358,6 +360,20 @@ against Bedrock AgentCore's actual MCP client capabilities before deciding
 whether SSE support needs to be added; do not assume it's needed by
 default, since it adds real session-lifecycle complexity (see upstream's
 `SessionManager.close()` handling for what that entails).
+Transport-level checks the Streamable HTTP spec requires (since 0.3.0,
+issue #51), in request order:
+- **`Origin`** (`origin.py`), before authentication: absent → allowed;
+  present → allowed only if it equals the origin of HA's internal/external
+  URL or an entry of the `allowed_origins` option, else 403. The SDKs only
+  enforce this for localhost-bound servers; here it is defence in depth,
+  since the bearer secret already stops a rebinding page.
+- **`MCP-Protocol-Version`**, after parsing the body: a value outside the
+  supported revisions on anything but `initialize` gets 400 with a JSON-RPC
+  -32022 error whose `data.supported` lists them — the answer the mcp 2.x
+  SDK server gives. The mcp 2.x client's `server/discover` probe (header
+  2026-07-28) gets this and falls back to `initialize`;
+  `tests/test_sdk_client.py` runs that real client against the endpoint. A
+  missing header is accepted (the spec then assumes 2025-03-26).
 ### 8.7 MCP Protocol Layer
 Reuse (verbatim or near-verbatim, same shape as upstream's `server.py`):
 - The `mcp.server.Server` object and its `@server.list_tools()` /
@@ -391,6 +407,7 @@ expected to pass exact entity IDs, which is fine since `list_entities()`
 | Attacker reaches the endpoint directly (bypassing Cloudflare) | Out of scope for this integration to prevent network-layer; **must** be documented in README as a deployment requirement: this endpoint should only be reachable through the operator's TLS-terminating, access-controlled tunnel, never exposed raw. |
 | Timing attack on secret comparison | `hmac.compare_digest`, not `==` (§8.5). |
 | Secret guessing / brute force | The secret has 256 random bits, so guessing is not realistic. Since 0.2.0 (issue #5), `rate_limit.py` also throttles repeated failures per client IP (429 with a doubling block, capped at 15 minutes), scoped to this endpoint only and never using HA's `ip_ban`, which would ban an address from all of Home Assistant. Behind a tunnel this needs HA's `use_x_forwarded_for`/`trusted_proxies` to see real client IPs; without it, an attacker can block the legitimate client from this endpoint for up to the cap (documented in the README). |
+| DNS rebinding (a web page making a victim's browser call the endpoint) | The bearer secret is never sent by a browser on its own, so such a request can't authenticate. In addition, since 0.3.0 (issue #51) any request with an `Origin` header other than HA's own URLs or an operator-allowed origin gets 403, as the MCP transport spec requires. |
 | Secret exposure via logs or diagnostics | Never logged; explicitly redacted in `diagnostics.py` (§8.5). |
 | Tool call referencing a non-allowlisted entity | Explicit rejection with a clear MCP error, not a fallback to "return nothing" (which could be mistaken for the entity being unavailable) and not an unhandled exception (§FR-3). |
 | Config entry data at rest | Stored in `.storage/core.config_entries`, same as every other integration's credentials in Home Assistant (API keys, tokens). This is consistent with HA's existing threat model — host-level compromise already implies credential compromise for every integration, not unique to this one. |
