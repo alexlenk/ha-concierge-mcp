@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Minimum supported Home Assistant raised to 2026.10.0 (was 2025.10.0). The
+  project now follows an explicit policy: support the current stable release
+  and the two prior minors (design document §12.3). Installs on older Home
+  Assistant keep 0.2.0. The `mcp` requirement stays `mcp>=1.1.2`.
+- CI runs the test suite against both ends of the supported range: the
+  minimum (HA 2026.10.4, `mcp` 1.28.1, `pytest-homeassistant-custom-component`)
+  and the latest (HA 2026.12.2, `mcp` 2.3.0, `pytest-homeassistant`, the
+  harness Home Assistant core publishes itself) (#44, #55).
+  `requirements_test.txt` is split into `requirements_test_minimum.txt` and
+  `requirements_test_latest.txt`.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

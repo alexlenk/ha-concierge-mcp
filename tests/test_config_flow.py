@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.concierge_mcp.const import (
     CONF_CF_ACCESS_AUD,
@@ -13,6 +12,7 @@ from custom_components.concierge_mcp.const import (
     CONF_SECRET,
     DOMAIN,
 )
+from tests.harness import MockConfigEntry
 
 # This module drives real config/options flows for our domain, which
 # requires the loader to be able to discover custom_components.

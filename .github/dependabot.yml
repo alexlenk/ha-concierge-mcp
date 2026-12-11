@@ -9,15 +9,20 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    # These test pins must equal what the manifests of the homeassistant
-    # version pinned by pytest-homeassistant-custom-component require
-    # (mcp_server, conversation, recorder). Bumping one on its own breaks the
-    # suite or tests against versions HA never ships together, so they are
-    # updated by hand together with the harness instead (issue #44,
-    # design document section 13). Dependabot still proposes harness bumps.
-    # Names are listed as written in requirements_test.txt and, where it
+    # Dependabot reads every *.txt in the root, so this covers both
+    # requirements_test_minimum.txt and requirements_test_latest.txt.
+    # The companion pins in them must equal what the manifests of the
+    # homeassistant version pinned by each harness require (mcp_server,
+    # conversation, recorder). Bumping one on its own breaks the suite or
+    # tests against versions HA never ships together, so they are updated by
+    # hand together with the harness instead (design document section 13).
+    # Dependabot still proposes bumps of pytest-homeassistant (latest job).
+    # pytest-homeassistant-custom-component is frozen: it pins the oldest
+    # supported HA (hacs.json) and moves only when that minimum is raised.
+    # Names are listed as written in the requirements files and, where it
     # differs, in the normalized form Dependabot uses in its PR titles.
     ignore:
+      - dependency-name: "pytest-homeassistant-custom-component"
       - dependency-name: "mcp"
       - dependency-name: "aiohttp_sse"
       - dependency-name: "aiohttp-sse"

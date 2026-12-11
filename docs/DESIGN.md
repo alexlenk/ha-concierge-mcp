@@ -397,7 +397,9 @@ expected to pass exact entity IDs, which is fine since `list_entities()`
 ---
 ## 10. Testing Strategy (local-first)
 Use `pytest-homeassistant-custom-component` (the standard tool for testing
-HA custom integrations without a live instance) throughout. All of this
+HA custom integrations without a live instance) throughout. *(Update
+2026-12: HA core now publishes its own harness, `pytest-homeassistant`, from
+HA 2026.11 on; CI runs the suite under both, see §12.3 and §13.)* All of this
 must run locally before any GitHub Actions work begins (per the project's
 stated phasing).
 Required test coverage:
@@ -491,10 +493,18 @@ helpers. Mitigate via:
   manifest/schema-level breakage automatically.
 **12.3 Minimum supported Home Assistant version**
 Declare a minimum supported HA core version in `hacs.json`
-(`"homeassistant": "<version>"`). Set this policy explicitly (e.g.,
-"support the current stable release and the two prior minors") and revisit
-it each time a sync review (§12.1) happens, rather than leaving it to grow
-stale silently.
+(`"homeassistant": "<version>"`). Policy: **support the current stable
+release and the two prior minors**, i.e. the minimum is the `.0` of the
+release two minors before the current one. Revisit it each time a sync
+review (§12.1) happens, rather than leaving it to grow stale silently.
+Raising it is cheap for users: installs on an older HA keep the last
+release that supported it.
+Both ends are tested in CI (`test.yml`): the **minimum** job installs the
+latest patch of the minimum release (`requirements_test_minimum.txt`), the
+**latest** job the current stable release (`requirements_test_latest.txt`).
+When raising the minimum, also update `requirements_test_minimum.txt` and the
+`core_mcp_pin` table in `tests/test_manifest.py` (§13).
+Since 2026-12 (HA 2026.12 current) the minimum is **2026.10.0**.
 **12.4 Exit strategy**
 If Home Assistant core ever adds native support for multiple scoped MCP
 server instances or endpoint-scoped access tokens (either of the gaps
@@ -519,13 +529,19 @@ platform gap it fills has closed.
   (§12.1), not just once at initial implementation. The floor must also
   stay at or below what core's `mcp_server` pins on the **oldest** HA
   version `hacs.json` allows — otherwise installing this integration there
-  *upgrades* core's `mcp` (the reverse of #42). Since 0.2.0 the minimum is
-  HA 2025.10.0 (core pins `mcp==1.14.1`); `tests/test_manifest.py` checks
-  the floor against that pin.
-- `requirements_test.txt` is different: it pins `mcp` (and `aiohttp_sse`,
-  the `conversation` and `recorder` requirements) **exactly** to what the
-  HA version under test requires, because the tests set up HA's own
-  `mcp_server` too.
+  *upgrades* core's `mcp` (the reverse of #42). The minimum is currently
+  HA 2026.10.0 (core pins `mcp==1.28.1`, §12.3); `tests/test_manifest.py`
+  checks the floor against that pin.
+- `requirements_test_minimum.txt` and `requirements_test_latest.txt` are
+  different: each pins `mcp` (and `aiohttp_sse`, `anyio`, the
+  `conversation` and `recorder` requirements) **exactly** to what its HA
+  version requires, because the tests set up HA's own `mcp_server` too.
+  The two files test both `mcp` majors HA ships within the supported range
+  (1.x on 2026.10, 2.x from 2026.11 on). The minimum uses the community
+  `pytest-homeassistant-custom-component` harness, which ends at HA 2026.10;
+  the latest uses `pytest-homeassistant`, which HA core publishes itself from
+  2026.11 on. `tests/harness.py` imports the shared helpers from whichever
+  one is installed.
 - Dependabot (§11) proposes updates automatically; each bump must pass the
   full `test.yml` matrix before merging, specifically including the
   cross-integration isolation test (§10) — a `mcp` SDK bump is exactly the

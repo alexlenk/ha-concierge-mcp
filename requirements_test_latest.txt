@@ -1,0 +1,32 @@
+# Test environment for the CURRENT Home Assistant release. CI job
+# "pytest (latest HA)". requirements_test_minimum.txt covers the oldest
+# supported release.
+#
+# pytest-homeassistant is the harness Home Assistant core publishes itself
+# (versioned in lockstep with homeassistant: 2026.12.2 -> homeassistant==2026.12.2).
+# It replaces pytest-homeassistant-custom-component, which ends at HA 2026.10.x.
+# Do not install both harnesses into one environment.
+pytest-homeassistant==2026.12.2
+
+# The integration itself only requires mcp>=1.1.2 (manifest.json; it must
+# never cap, downgrade or upgrade the mcp that HA core's mcp_server owns,
+# issue #42). The tests also set up HA's own mcp_server, so these equal
+# HA 2026.12.2's mcp_server/manifest.json exactly.
+mcp==2.3.0
+aiohttp_sse==2.2.0
+anyio==4.16.0
+# PyJWT and cryptography come with homeassistant itself (issue #43).
+# HA 2026.12.2 pins PyJWT==2.15.1.
+PyJWT[crypto]>=2.15.1
+
+# For the FR-8 cross-integration test (mcp_server pulls in conversation).
+# Equal to HA 2026.12.2's conversation/manifest.json.
+gazetteer-matcher==1.1.0
+hassil==3.13.1
+home-assistant-intents==2026.12.1
+
+# For get_history against a real in-memory recorder.
+# Equal to HA 2026.12.2's recorder/manifest.json.
+SQLAlchemy==2.1.9
+fnv-hash-fast==2.0.3
+psutil-home-assistant==0.0.1
