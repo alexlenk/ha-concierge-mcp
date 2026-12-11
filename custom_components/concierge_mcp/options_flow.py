@@ -148,7 +148,13 @@ class ConciergeMCPOptionsFlow(OptionsFlow):
         #51). Entries are stored normalized (``scheme://host[:port]``).
         """
         errors: dict[str, str] = {}
-        placeholders = {"invalid": ""}
+        # hassfest forbids URLs inside translation strings, so the examples
+        # are passed in as placeholders.
+        placeholders = {
+            "invalid": "",
+            "example_remote": "https://inspector.example.com",
+            "example_local": "http://localhost:6274",
+        }
         entered: list[str] = [
             value.strip()
             for value in (user_input or {}).get(CONF_ALLOWED_ORIGINS, [])

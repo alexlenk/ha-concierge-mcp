@@ -47,7 +47,7 @@
       },
       "allowed_origins": {
         "title": "Allowed browser origins (optional)",
-        "description": "Only needed for MCP clients that run in a web browser on another site. Requests without an Origin header (chatbot backends and other server-side clients) and requests from this Home Assistant's own internal or external URL are always allowed; any other browser origin is rejected with 403. Enter each origin as scheme and host, for example https://inspector.example.com or http://localhost:6274.",
+        "description": "Only needed for MCP clients that run in a web browser on another site. Requests without an Origin header (chatbot backends and other server-side clients) and requests from this Home Assistant's own internal or external URL are always allowed; any other browser origin is rejected with 403. Enter each origin as scheme and host, for example {example_remote} or {example_local}.",
         "data": {
           "allowed_origins": "Allowed origins"
         }
