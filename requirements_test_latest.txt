@@ -7,6 +7,9 @@
 # It replaces pytest-homeassistant-custom-component, which ends at HA 2026.10.x.
 # Do not install both harnesses into one environment.
 pytest-homeassistant==2026.12.2
+# Unlike pytest-homeassistant-custom-component, this harness does not pull in
+# pytest-cov. Pinned to what HA 2026.12.2's own requirements_test.txt uses.
+pytest-cov==7.1.0
 
 # The integration itself only requires mcp>=1.1.2 (manifest.json; it must
 # never cap, downgrade or upgrade the mcp that HA core's mcp_server owns,
