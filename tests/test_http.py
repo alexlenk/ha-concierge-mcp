@@ -15,6 +15,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -24,6 +25,8 @@ from custom_components.concierge_mcp.const import (
     CONF_CF_ACCESS_TEAM_DOMAIN,
     DOMAIN,
     HEADER_CF_ACCESS_JWT,
+    MCP_PROTOCOL_VERSION,
+    RATE_LIMIT_MAX_FAILURES,
 )
 
 # This module sets the domain up for real via hass.config_entries.async_setup,
@@ -284,7 +287,7 @@ async def test_initialize_falls_back_to_own_version_for_unsupported_request(
     )
 
     body = await resp.json()
-    assert body["result"]["protocolVersion"] == "2025-06-18"
+    assert body["result"]["protocolVersion"] == MCP_PROTOCOL_VERSION == "2025-11-25"
 
 
 async def test_ping_returns_empty_result(hass, hass_client_no_auth) -> None:
@@ -400,10 +403,13 @@ async def test_cross_integration_isolation_with_official_mcp_server(
 
 
 def _sign_cf_access_jwt(private_pem: bytes, *, aud: str) -> str:
-
-
     return jwt.encode(
-        {"aud": aud, "sub": "operator@example.com", "exp": int(time.time()) + 300},
+        {
+            "aud": aud,
+            "iss": "https://myteam.cloudflareaccess.com",
+            "sub": "operator@example.com",
+            "exp": int(time.time()) + 300,
+        },
         private_pem,
         algorithm="RS256",
         headers={"kid": "test-key"},
@@ -411,7 +417,6 @@ def _sign_cf_access_jwt(private_pem: bytes, *, aud: str) -> str:
 
 
 def _rsa_keypair() -> tuple[bytes, bytes]:
-
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     private_pem = private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
@@ -428,7 +433,6 @@ def _rsa_keypair() -> tuple[bytes, bytes]:
 async def test_valid_cloudflare_access_jwt_succeeds_when_configured(
     hass, hass_client_no_auth
 ) -> None:
-
     private_pem, public_pem = _rsa_keypair()
     await _setup_entry(
         hass, cf_access={CONF_CF_ACCESS_TEAM_DOMAIN: "myteam", CONF_CF_ACCESS_AUD: "test-aud"}
@@ -452,7 +456,6 @@ async def test_cloudflare_access_jwt_ignored_when_not_configured(
 ) -> None:
     """The critical regression test: this header must not grant access on
     an entry that never opted into the Cloudflare Access auth path."""
-
     private_pem, public_pem = _rsa_keypair()
     await _setup_entry(hass)  # no cf_access configured
     token = _sign_cf_access_jwt(private_pem, aud="test-aud")
@@ -467,3 +470,247 @@ async def test_cloudflare_access_jwt_ignored_when_not_configured(
         )
 
     assert resp.status == 401
+
+
+AUTH = {"Authorization": "Bearer correct-secret"}
+
+
+async def test_disabled_entry_returns_503(hass, hass_client_no_auth) -> None:
+    """Disabling the integration in the UI must turn the endpoint off.
+
+    The view can't be unregistered, so it has to check that the entry is
+    actually loaded — a disabled entry used to keep answering 200.
+    """
+    entry = await _setup_entry(hass)
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json=_rpc("tools/list"), headers=AUTH)
+
+    assert resp.status == 503
+
+
+async def test_initialize_echoes_newest_supported_protocol_version(
+    hass, hass_client_no_auth
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json=_rpc("initialize", {"protocolVersion": "2025-11-25"}), headers=AUTH
+    )
+
+    assert (await resp.json())["result"]["protocolVersion"] == "2025-11-25"
+
+
+async def test_initialize_reports_manifest_version(hass, hass_client_no_auth) -> None:
+    import json
+    from pathlib import Path
+
+    manifest = json.loads(
+        (Path(__file__).parent.parent / "custom_components/concierge_mcp/manifest.json").read_text()
+    )
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json=_rpc("initialize", {}), headers=AUTH)
+
+    assert (await resp.json())["result"]["serverInfo"]["version"] == manifest["version"]
+
+
+@pytest.mark.parametrize("requested", [{"v": 1}, ["2025-06-18"], 20250618])
+async def test_initialize_with_non_string_protocol_version_falls_back(
+    hass, hass_client_no_auth, requested
+) -> None:
+    """An unhashable protocolVersion used to raise TypeError (HTTP 500)."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json=_rpc("initialize", {"protocolVersion": requested}), headers=AUTH
+    )
+
+    assert resp.status == 200
+    assert (await resp.json())["result"]["protocolVersion"] == MCP_PROTOCOL_VERSION
+
+
+async def test_server_discover_probe_gets_method_not_found(hass, hass_client_no_auth) -> None:
+    """MCP 2026-07-28 clients probe ``server/discover`` first and fall back
+    to ``initialize`` on a JSON-RPC error. That only works if the probe gets
+    an HTTP 200 carrying -32601, not a transport-level failure."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json=_rpc("server/discover", {}), headers=AUTH)
+
+    assert resp.status == 200
+    assert (await resp.json())["error"]["code"] == -32601
+
+
+@pytest.mark.parametrize("params", [[1], "x", 5, True])
+async def test_non_object_params_return_invalid_params(
+    hass, hass_client_no_auth, params
+) -> None:
+    """Used to raise AttributeError and answer HTTP 500."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    for method in ("initialize", "tools/call"):
+        resp = await client.post(
+            API_URL,
+            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+            headers=AUTH,
+        )
+        assert resp.status == 200
+        assert (await resp.json())["error"]["code"] == -32602
+
+
+async def test_null_params_are_treated_as_empty(hass, hass_client_no_auth) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json={"jsonrpc": "2.0", "id": 1, "method": "ping", "params": None}, headers=AUTH
+    )
+
+    assert (await resp.json())["result"] == {}
+
+
+@pytest.mark.parametrize("arguments", [[1], "entity_id=lock.front_door", 3])
+async def test_non_object_tool_arguments_return_tool_error(
+    hass, hass_client_no_auth, arguments
+) -> None:
+    """Used to raise AttributeError and answer HTTP 500. Reported as a tool
+    execution error so the model can see it and retry correctly."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL,
+        json=_rpc("tools/call", {"name": "get_state", "arguments": arguments}),
+        headers=AUTH,
+    )
+
+    assert resp.status == 200
+    result = (await resp.json())["result"]
+    assert result["isError"] is True
+    assert "invalid_arguments" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("name", [None, 5, ["get_state"]])
+async def test_tools_call_without_string_name_returns_invalid_params(
+    hass, hass_client_no_auth, name
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+    params = {"arguments": {}}
+    if name is not None:
+        params["name"] = name
+
+    resp = await client.post(API_URL, json=_rpc("tools/call", params), headers=AUTH)
+
+    assert resp.status == 200
+    assert (await resp.json())["error"]["code"] == -32602
+
+
+async def test_non_string_method_returns_invalid_request(hass, hass_client_no_auth) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(
+        API_URL, json={"jsonrpc": "2.0", "id": 1, "method": 5}, headers=AUTH
+    )
+
+    assert resp.status == 200
+    assert (await resp.json())["error"]["code"] == -32600
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # A notification outside the notifications/ namespace.
+        {"jsonrpc": "2.0", "method": "ping"},
+        # MCP forbids null request ids; treat it like no id.
+        {"jsonrpc": "2.0", "id": None, "method": "tools/list"},
+        # Responses the client sends back to the server.
+        {"jsonrpc": "2.0", "id": 7, "result": {}},
+        {"jsonrpc": "2.0", "id": 7, "error": {"code": -1, "message": "no"}},
+    ],
+)
+async def test_notifications_and_client_responses_get_bare_202(
+    hass, hass_client_no_auth, message
+) -> None:
+    """Streamable HTTP: a notification or response MUST get 202, no body."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json=message, headers=AUTH)
+
+    assert resp.status == 202
+    assert await resp.text() == ""
+
+
+async def test_envelope_without_method_or_result_is_invalid_request(
+    hass, hass_client_no_auth
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.post(API_URL, json={"jsonrpc": "2.0", "id": 1}, headers=AUTH)
+
+    assert resp.status == 400
+    assert (await resp.json())["error"]["code"] == -32600
+
+
+async def _fail_until_blocked(client) -> None:
+    for _ in range(RATE_LIMIT_MAX_FAILURES):
+        resp = await client.post(
+            API_URL, json=_rpc("tools/list"), headers={"Authorization": "Bearer wrong"}
+        )
+        assert resp.status == 401
+
+
+async def test_repeated_failures_block_client_with_429(hass, hass_client_no_auth) -> None:
+    """Issue #5: after too many wrong secrets, the client IP gets 429 and a
+    Retry-After header — even when it then sends the correct secret, so a
+    blocked client can't keep guessing."""
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+
+    await _fail_until_blocked(client)
+    resp = await client.post(API_URL, json=_rpc("tools/list"), headers=AUTH)
+
+    assert resp.status == 429
+    assert int(resp.headers["Retry-After"]) >= 1
+    assert (await resp.json())["error"] == "too_many_requests"
+
+
+async def test_success_before_threshold_resets_failure_count(
+    hass, hass_client_no_auth
+) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+    wrong = {"Authorization": "Bearer wrong"}
+
+    for _ in range(RATE_LIMIT_MAX_FAILURES - 1):
+        assert (await client.post(API_URL, json=_rpc("ping"), headers=wrong)).status == 401
+    assert (await client.post(API_URL, json=_rpc("ping"), headers=AUTH)).status == 200
+    for _ in range(RATE_LIMIT_MAX_FAILURES - 1):
+        assert (await client.post(API_URL, json=_rpc("ping"), headers=wrong)).status == 401
+
+    assert (await client.post(API_URL, json=_rpc("ping"), headers=AUTH)).status == 200
+
+
+async def test_block_expires(hass, hass_client_no_auth) -> None:
+    await _setup_entry(hass)
+    client = await hass_client_no_auth()
+    await _fail_until_blocked(client)
+
+    with patch(
+        "custom_components.concierge_mcp.rate_limit._monotonic",
+        return_value=time.monotonic() + 3600,
+    ):
+        resp = await client.post(API_URL, json=_rpc("ping"), headers=AUTH)
+
+    assert resp.status == 200

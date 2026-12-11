@@ -11,6 +11,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.core import callback
 
 from . import auth
 from .const import CONF_ENTITIES, CONF_SECRET, DEFAULT_NAME, DOMAIN
@@ -53,5 +54,6 @@ class ConciergeMCPConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
+    @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> ConciergeMCPOptionsFlow:
         return ConciergeMCPOptionsFlow(config_entry)

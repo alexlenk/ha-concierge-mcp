@@ -45,7 +45,7 @@ milestone's status changes; don't let it go stale.
   overwriting `entry.options` wholesale instead of merging, which would
   have let saving the allowlist silently wipe out Cloudflare Access
   config (or vice versa) — all steps now merge into the existing options.
-- Full local pytest suite (51 tests) using
+- Full local pytest suite (51 tests at the time) using
   `pytest-homeassistant-custom-component`, run against a real installed
   `homeassistant` (2026.2.3 at the time this was written) — not just
   written and assumed correct. 100% line coverage, `ruff` clean.
@@ -78,15 +78,33 @@ milestone's status changes; don't let it go stale.
 
 **M2 — CI hardening** (§16)
 
-- `.github/workflows/validate.yml` (hassfest + hacs/action),
-  `test.yml` (pytest), `release.yml` (tag-triggered GitHub Release),
-  `.github/dependabot.yml` (pip + GitHub Actions) are all written and
-  committed.
-- **Not yet observed running** — these were written and pushed but this
-  session had no way to trigger/watch GitHub Actions before opening a PR.
-  Check the Actions tab (or the PR's check runs) the first time this repo
-  gets a PR, and fix anything that doesn't match what passed locally.
-- Not done: first tagged release. No `v0.1.0` tag exists yet.
+- `.github/workflows/validate.yml` (hassfest + hacs/action), `test.yml`
+  (pytest), `auto-tag.yml` (tags and releases every manifest version bump
+  that lands on `main`), `release.yml` (manual tag push / re-publish) and
+  `.github/dependabot.yml` all run on every PR and on `main`.
+- Tagged releases exist (v0.1.0 onward); HACS installs from them.
+- Dependabot ignores the test pins that must equal the manifests of the
+  HA version under test (`mcp`, `aiohttp_sse`, `anyio`, the `conversation`
+  and `recorder` requirements). Those move together with
+  `pytest-homeassistant-custom-component`, by hand (#44).
+
+**0.2.0 — review and hardening** (2026-12-10)
+
+- Per-client-IP backoff after repeated failed authentication (#5,
+  `rate_limit.py`).
+- Disabled config entries no longer serve the endpoint; malformed
+  `params`/`arguments` no longer cause HTTP 500; notifications and client
+  responses get a bare 202; MCP `2025-11-25` is supported; Cloudflare
+  Access tokens are checked for `iss` and `exp`; `serverInfo.version` is
+  tied to `manifest.json` by a test. See `CHANGELOG.md`.
+- Minimum HA raised to 2025.10.0 and the `mcp` floor lowered to 1.1.2, so
+  the floor never exceeds what core's `mcp_server` pins on a supported HA
+  version.
+- 130 tests, 100% line coverage, `ruff` clean, run against HA 2026.10.4
+  with `mcp==1.28.1`. The integration's own tests were also run by hand
+  against `mcp` 1.1.2 and 2.3.0: everything passes except the FR-8
+  cross-integration test, which needs the `mcp` version that HA's own
+  `mcp_server` pins (#44).
 
 ## Outstanding (tracked as GitHub issues)
 
@@ -96,15 +114,13 @@ milestone's status changes; don't let it go stale.
 | [#2](https://github.com/alexlenk/ha-concierge-mcp/issues/2) | M4: Automate upstream mcp_server drift detection | §12.1, §12.3, §13, §16 (M4) |
 | [#3](https://github.com/alexlenk/ha-concierge-mcp/issues/3) | v2: Add call_service (control) tool support | §8.4, §8.8 |
 | [#4](https://github.com/alexlenk/ha-concierge-mcp/issues/4) | v2: Multiple guest profiles | §8.2, §8.8, §17.2 |
-| [#5](https://github.com/alexlenk/ha-concierge-mcp/issues/5) | Revisit in-integration rate limiting | §8.8, §9 |
 | [#6](https://github.com/alexlenk/ha-concierge-mcp/issues/6) | Optional: domain-wildcard allowlist entries | §8.3, §17.1 |
-| [#7](https://github.com/alexlenk/ha-concierge-mcp/issues/7) | Optional: submit icon to home-assistant/brands | §14 |
+| [#44](https://github.com/alexlenk/ha-concierge-mcp/issues/44) | CI: test against HA 2026.11+ / mcp 2.x once a harness release exists | §11, §13 |
 
-None of these block using the integration as-is for its stated v1 scope
-(read-only, single guest profile). They're staged for when the real
-client (#1) or real usage patterns (#3–#7) actually demand them — the
-design doc is explicit that several of these should *not* be built
-speculatively (see §17).
+Plus the follow-ups filed during the 0.2.0 review (see the issue tracker).
+None of these block using the integration for its v1 scope (read-only,
+single guest profile). The design doc is explicit that several should
+*not* be built speculatively (see §17).
 
 ## Things worth knowing if you pick this up
 
@@ -138,8 +154,8 @@ speculatively (see §17).
     `"single_instance_allowed"`, before `async_step_user` ever runs — a
     manual `_async_current_entries()` check in the config flow was dead
     code and has been removed.
-- `hacs.json`'s `"homeassistant": "2024.12.0"` minimum is a reasonable
-  floor (roughly where the `OptionsFlow.config_entry` property pattern
-  above became current) but was not exhaustively bisected — treat it as
-  a starting point to revisit during the first upstream sync review
-  (issue #2), per §12.3's instruction not to leave it stale silently.
+- `hacs.json`'s `"homeassistant"` minimum (2025.10.0 since 0.2.0) is
+  bounded by the `mcp` floor: core's `mcp_server` pins an exact `mcp` per
+  HA release, and the floor in `manifest.json` must not exceed the pin of
+  the oldest supported HA (§13). Revisit both together during each upstream
+  sync review (issue #2).

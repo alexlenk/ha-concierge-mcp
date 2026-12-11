@@ -6,6 +6,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- Per-client-IP backoff after repeated failed authentication (#5): after 10
+  failures within 10 minutes, the endpoint answers `429` with `Retry-After`
+  for 1 minute, doubling per repeat block up to 15 minutes. Scoped to this
+  endpoint only; Home Assistant's own `ip_ban` list is never touched.
+- `initialize` accepts and answers MCP protocol revision `2025-11-25`,
+  which is now also the version offered to clients that request one this
+  server doesn't support.
+
+### Changed
+
+- Minimum Home Assistant version raised to 2025.10.0, and the `mcp`
+  requirement lowered to `mcp>=1.1.2`. Before, `mcp>=1.9.0` was above what
+  core's `mcp_server` pins on HA 2025.2–2025.9 (`mcp==1.1.2`/`1.5.0`), so
+  installing this integration there could upgrade `mcp` under core and
+  break it (the opposite direction of #42).
+- Cloudflare Access tokens must now carry an `iss` equal to
+  `https://<team>.cloudflareaccess.com` and an `exp` claim, as Cloudflare's
+  JWT validation guidance requires. Real Access tokens always have both.
+- The `Bearer` scheme in the `Authorization` header is matched
+  case-insensitively.
+
+### Fixed
+
+- **Disabling the integration did not disable the endpoint.** A disabled
+  (or failed) config entry kept answering requests with its secret. Only a
+  loaded entry is served now; otherwise the endpoint answers `503`.
+- Malformed input crashed the handler with HTTP 500: a non-object `params`
+  or tool `arguments` (e.g. a list) now gets a JSON-RPC "invalid params"
+  error or an `invalid_arguments` tool error, and a non-string
+  `protocolVersion` in `initialize` gets the server's own version back.
+- A non-string `entity_id` is now rejected as `invalid_arguments` instead
+  of being reported as "not allowed".
+- Every JSON-RPC notification (any method, no `id`) and every response a
+  client sends back now gets a bare `202`, as the Streamable HTTP transport
+  requires. Before, only `notifications/*` did.
+- `serverInfo.version` reported `0.1.1` in release 0.1.2; it now comes from
+  a constant that a test keeps equal to `manifest.json`.
+
 ## [0.1.2] - 2026-11-22
 
 ### Fixed

@@ -9,3 +9,23 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # These test pins must equal what the manifests of the homeassistant
+    # version pinned by pytest-homeassistant-custom-component require
+    # (mcp_server, conversation, recorder). Bumping one on its own breaks the
+    # suite or tests against versions HA never ships together, so they are
+    # updated by hand together with the harness instead (issue #44,
+    # design document section 13). Dependabot still proposes harness bumps.
+    # Names are listed as written in requirements_test.txt and, where it
+    # differs, in the normalized form Dependabot uses in its PR titles.
+    ignore:
+      - dependency-name: "mcp"
+      - dependency-name: "aiohttp_sse"
+      - dependency-name: "aiohttp-sse"
+      - dependency-name: "anyio"
+      - dependency-name: "gazetteer-matcher"
+      - dependency-name: "hassil"
+      - dependency-name: "home-assistant-intents"
+      - dependency-name: "SQLAlchemy"
+      - dependency-name: "sqlalchemy"
+      - dependency-name: "fnv-hash-fast"
+      - dependency-name: "psutil-home-assistant"

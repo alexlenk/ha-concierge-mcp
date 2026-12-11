@@ -381,8 +381,8 @@ expected to pass exact entity IDs, which is fine since `list_entities()`
 - Multiple guest profiles (multiple secrets, each with its own allowlist)
   — would need `single_config_entry: false` and a per-entry URL suffix
   (`/api/concierge_mcp/<entry_id>` or similar). Flagged in §17.
-- Per-secret rate limiting / lockout after repeated failed auth attempts,
-  if Cloudflare Access is ever removed from in front of this endpoint.
+- ~~Per-secret rate limiting / lockout after repeated failed auth attempts.~~
+  Done in 0.2.0 as per-client-IP backoff (issue #5, §9).
 ---
 ## 9. Security Considerations & Threat Model
 | Threat | Mitigation |
@@ -390,7 +390,7 @@ expected to pass exact entity IDs, which is fine since `list_entities()`
 | Guest secret leaked from Lambda/Secrets Manager | Only grants access to allowlisted tools/entities — not a HA credential, cannot reach any other endpoint (§3.2, §8.5). |
 | Attacker reaches the endpoint directly (bypassing Cloudflare) | Out of scope for this integration to prevent network-layer; **must** be documented in README as a deployment requirement: this endpoint should only be reachable through the operator's TLS-terminating, access-controlled tunnel, never exposed raw. |
 | Timing attack on secret comparison | `hmac.compare_digest`, not `==` (§8.5). |
-| Secret guessing / brute force | Not implemented in-integration for v1 (relies on Cloudflare Access in front). Documented as a known gap; revisit if this integration is ever used without such a layer in front. |
+| Secret guessing / brute force | The secret has 256 random bits, so guessing is not realistic. Since 0.2.0 (issue #5), `rate_limit.py` also throttles repeated failures per client IP (429 with a doubling block, capped at 15 minutes), scoped to this endpoint only and never using HA's `ip_ban`, which would ban an address from all of Home Assistant. Behind a tunnel this needs HA's `use_x_forwarded_for`/`trusted_proxies` to see real client IPs; without it, an attacker can block the legitimate client from this endpoint for up to the cap (documented in the README). |
 | Secret exposure via logs or diagnostics | Never logged; explicitly redacted in `diagnostics.py` (§8.5). |
 | Tool call referencing a non-allowlisted entity | Explicit rejection with a clear MCP error, not a fallback to "return nothing" (which could be mistaken for the entity being unavailable) and not an unhandled exception (§FR-3). |
 | Config entry data at rest | Stored in `.storage/core.config_entries`, same as every other integration's credentials in Home Assistant (API keys, tokens). This is consistent with HA's existing threat model — host-level compromise already implies credential compromise for every integration, not unique to this one. |
@@ -504,7 +504,7 @@ don't feel obligated to keep maintaining it past the point where the
 platform gap it fills has closed.
 ---
 ## 13. Dependency Management Strategy
-- `manifest.json` declares `mcp` with a **floor only** (`mcp>=1.9.0`), no
+- `manifest.json` declares `mcp` with a **floor only** (`mcp>=1.1.2`), no
   upper bound and no exact pin. The package runs in the same Python
   environment as HA core, which owns it via its own `mcp_server`/`mcp`
   integrations (expected to be installed alongside, see FR-8). Any
@@ -516,7 +516,12 @@ platform gap it fills has closed.
   `model_dump(by_alias=True, ...)` so the MCP wire names (`inputSchema`)
   come out right under both 1.x and 2.x. Check compatibility with HA's
   current `mcp_server/manifest.json` pin during each upstream sync review
-  (§12.1), not just once at initial implementation.
+  (§12.1), not just once at initial implementation. The floor must also
+  stay at or below what core's `mcp_server` pins on the **oldest** HA
+  version `hacs.json` allows — otherwise installing this integration there
+  *upgrades* core's `mcp` (the reverse of #42). Since 0.2.0 the minimum is
+  HA 2025.10.0 (core pins `mcp==1.14.1`); `tests/test_manifest.py` checks
+  the floor against that pin.
 - `requirements_test.txt` is different: it pins `mcp` (and `aiohttp_sse`,
   the `conversation` and `recorder` requirements) **exactly** to what the
   HA version under test requires, because the tests set up HA's own

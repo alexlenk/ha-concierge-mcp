@@ -66,6 +66,8 @@ design document in this repo for what's planned for v2).
 
 ## Installation (HACS)
 
+Requires Home Assistant 2025.10.0 or newer.
+
 1. HACS → Integrations → ⋮ → Custom repositories → add this repository
    URL, category "Integration".
 2. Install "Concierge MCP Server", restart Home Assistant.
@@ -97,8 +99,24 @@ look like the update had no effect.
 - **This endpoint must sit behind a TLS-terminating, access-controlled
   proxy or tunnel** (the reference deployment uses a Cloudflare Zero
   Trust tunnel). It is not designed to be exposed directly to the raw
-  internet: there is no in-integration rate limiting or brute-force
-  protection in v1.
+  internet.
+- **Repeated wrong credentials are throttled per client IP.** After 10
+  failed attempts within 10 minutes, that IP gets `429 Too Many Requests`
+  (with `Retry-After`) from this endpoint for 1 minute; each further block
+  doubles, up to 15 minutes. While blocked, no credential is checked, not
+  even a correct one. A successful request clears the IP's record. This
+  only affects `/api/concierge_mcp` — it never touches Home Assistant's own
+  `ip_ban` list, so it can't lock anyone out of the rest of Home Assistant.
+  State is kept in memory and cleared on restart.
+- **Behind a proxy or tunnel, tell Home Assistant who the real client is.**
+  Home Assistant only sees the real client IP if `http:` has
+  `use_x_forwarded_for: true` and your proxy's address in
+  `trusted_proxies` (see the [HTTP integration
+  docs](https://www.home-assistant.io/integrations/http/#reverse-proxies)).
+  Otherwise every request arrives from the tunnel's own address, and
+  someone sending wrong secrets can also block your real client from this
+  endpoint for up to 15 minutes at a time. Brute force itself is not a
+  realistic threat: the guest secret has 256 random bits.
 
 ## Interactive access via Cloudflare Access (optional)
 
@@ -116,8 +134,9 @@ already required above). Cloudflare Access runs the entire OAuth flow at
 its edge — sign-in, consent, token issuance — and forwards a signed
 `Cf-Access-Jwt-Assertion` header once you're authenticated. This
 integration verifies that JWT's signature against Cloudflare's own public
-keys and checks its `aud` claim against the specific Access Application
-you configure, which is what scopes it to only this endpoint.
+keys, checks that its `iss` claim is your team's Access URL, and checks its
+`aud` claim against the specific Access Application you configure, which is
+what scopes it to only this endpoint.
 
 **This path is off by default.** Configure it from the integration's
 options ("Configure Cloudflare Access sign-in") only if you want it — both

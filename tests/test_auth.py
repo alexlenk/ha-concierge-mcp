@@ -79,3 +79,26 @@ async def test_verify_secret_rejects_non_ascii_bearer_token_without_crashing() -
     """
     entry = _entry("correct-secret")
     assert auth.verify_secret(entry, "Bearer opaque-tökén-☃") is False
+
+
+async def test_verify_secret_accepts_any_case_of_the_bearer_scheme() -> None:
+    """HTTP auth scheme names are case-insensitive (RFC 9110, 11.1)."""
+    entry = _entry("correct-secret")
+    assert auth.verify_secret(entry, "bearer correct-secret") is True
+    assert auth.verify_secret(entry, "BEARER correct-secret") is True
+
+
+async def test_verify_secret_ignores_surrounding_whitespace() -> None:
+    entry = _entry("correct-secret")
+    assert auth.verify_secret(entry, "  Bearer   correct-secret  ") is True
+
+
+async def test_verify_secret_rejects_scheme_without_token() -> None:
+    entry = _entry("correct-secret")
+    assert auth.verify_secret(entry, "Bearer ") is False
+    assert auth.verify_secret(entry, "Bearer") is False
+
+
+async def test_verify_secret_is_case_sensitive_for_the_secret_itself() -> None:
+    entry = _entry("correct-secret")
+    assert auth.verify_secret(entry, "Bearer CORRECT-SECRET") is False
