@@ -46,11 +46,15 @@ have.
   - `list_entities()` — discovery: the allowlisted entities and their
     friendly names.
   - `get_state(entity_id)` — state and attributes for one allowlisted
-    entity.
+    entity, plus `last_changed` (when the state last changed) and
+    `last_updated` (also moved by attribute-only changes), as ISO 8601
+    timestamps in UTC.
   - `get_history(entity_id, hours=24)` — recent state transitions for one
     allowlisted entity (e.g. "when was the door unlocked"). Requires Home
     Assistant's `recorder` integration; capped at 7 days of lookback and
-    100 returned transitions, both enforced server-side.
+    100 returned transitions, both enforced server-side. For an entity
+    excluded from the recorder it says so instead of returning an empty
+    history.
 - Any call referencing an entity outside the allowlist is rejected with an
   explicit MCP-level error, never a silent no-op and never a crash.
 - The allowlist is managed entirely through the integration's Options
@@ -117,6 +121,19 @@ look like the update had no effect.
   someone sending wrong secrets can also block your real client from this
   endpoint for up to 15 minutes at a time. Brute force itself is not a
   realistic threat: the guest secret has 256 random bits.
+- **Browser origins are checked (DNS-rebinding protection).** As the MCP
+  transport spec requires, a request carrying an `Origin` header gets
+  `403 Forbidden` unless that origin is Home Assistant's own internal or
+  external URL or is listed in the integration's options under "Allowed
+  browser origins". Requests without an `Origin` header — chatbot backends
+  and other server-side clients — are unaffected. A rejected origin is
+  logged once as a warning, naming the origin, so a browser-based MCP
+  client you do use is easy to add.
+- **Unsupported protocol versions are refused.** A request whose
+  `MCP-Protocol-Version` header names a revision this server doesn't speak
+  gets `400 Bad Request` with a JSON-RPC `-32022` error listing the
+  supported revisions, as the official MCP SDK server answers. The official
+  client uses that to fall back to the `initialize` handshake.
 
 ## Interactive access via Cloudflare Access (optional)
 

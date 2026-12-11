@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from homeassistant.components.recorder import get_instance
 
 from custom_components.concierge_mcp import mcp_protocol
 from custom_components.concierge_mcp.const import (
@@ -86,6 +87,25 @@ async def test_get_state_returns_state_for_allowed_entity(hass) -> None:
     payload = json.loads(content[0].text)
     assert payload["entity_id"] == "lock.front_door"
     assert payload["state"] == "locked"
+
+
+async def test_get_state_includes_last_changed_and_last_updated(hass) -> None:
+    """Same two ISO 8601 timestamps ha-dev-tools returns for a state (#54)."""
+    hass.states.async_set("lock.front_door", "locked", {"battery": 90})
+    hass.states.async_set("lock.front_door", "locked", {"battery": 80})  # attributes only
+    entry = _entry(hass, [{"entity_id": "lock.front_door", "read": True, "control": False}])
+    state = hass.states.get("lock.front_door")
+
+    content, is_error = await mcp_protocol.call_tool(
+        hass, entry, TOOL_GET_STATE, {"entity_id": "lock.front_door"}
+    )
+
+    assert is_error is False
+    payload = json.loads(content[0].text)
+    assert payload["last_changed"] == state.last_changed.isoformat()
+    assert payload["last_updated"] == state.last_updated.isoformat()
+    # An attribute-only change moves last_updated, not last_changed.
+    assert state.last_updated > state.last_changed
 
 
 async def test_get_state_filters_low_signal_attributes(hass) -> None:
@@ -277,3 +297,62 @@ async def test_get_history_unavailable_without_recorder(hass) -> None:
     assert is_error is True
     payload = json.loads(content[0].text)
     assert payload["error"] == "history_unavailable"
+
+
+def _exclude_from_recorder(hass, entity_id: str) -> None:
+    """Make the recorder's own check (is_entity_recorded) report entity_id as
+    excluded, as `recorder: exclude:` would."""
+    get_instance(hass).entity_filter = lambda candidate: candidate != entity_id
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_get_history_reports_entity_excluded_from_recorder(hass) -> None:
+    """An excluded entity has no rows; an empty list would read like "nothing
+    changed", so it is an explicit error instead (#53)."""
+    entry = _entry(hass, [{"entity_id": "lock.front_door", "read": True, "control": False}])
+    _exclude_from_recorder(hass, "lock.front_door")
+
+    content, is_error = await mcp_protocol.call_tool(
+        hass, entry, TOOL_GET_HISTORY, {"entity_id": "lock.front_door"}
+    )
+
+    assert is_error is True
+    payload = json.loads(content[0].text)
+    assert payload["error"] == "history_unavailable"
+    assert "excluded from the recorder" in payload["message"]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_get_history_keeps_rows_recorded_before_exclusion(hass) -> None:
+    entry = _entry(hass, [{"entity_id": "lock.front_door", "read": True, "control": False}])
+    hass.states.async_set("lock.front_door", "locked", {})
+    await async_wait_recording_done(hass)
+    _exclude_from_recorder(hass, "lock.front_door")
+
+    content, is_error = await mcp_protocol.call_tool(
+        hass, entry, TOOL_GET_HISTORY, {"entity_id": "lock.front_door"}
+    )
+
+    assert is_error is False
+    payload = json.loads(content[0].text)
+    assert [item["state"] for item in payload["history"]] == ["locked"]
+    assert "now excluded from the recorder" in payload["message"]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_get_history_exclusion_note_is_added_to_existing_message(hass) -> None:
+    entry = _entry(hass, [{"entity_id": "lock.front_door", "read": True, "control": False}])
+    hass.states.async_set("lock.front_door", "locked", {})
+    await async_wait_recording_done(hass)
+    _exclude_from_recorder(hass, "lock.front_door")
+
+    content, _is_error = await mcp_protocol.call_tool(
+        hass,
+        entry,
+        TOOL_GET_HISTORY,
+        {"entity_id": "lock.front_door", "hours": MAX_HISTORY_HOURS + 1},
+    )
+
+    message = json.loads(content[0].text)["message"]
+    assert message.startswith("Requested window exceeds")
+    assert message.endswith("changes after that are not in this history.")

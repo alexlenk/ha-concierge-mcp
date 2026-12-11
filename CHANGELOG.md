@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+### Added
+
+- `get_state` returns `last_changed` and `last_updated` as ISO 8601
+  timestamps, so "since when is the door unlocked?" needs no extra
+  `get_history` call (#54).
+- New option "Allowed browser origins" for MCP clients that run in a web
+  browser on another site (#51).
+- Test that the pinned test packages match what the installed Home
+  Assistant's `mcp_server`, `conversation` and `recorder` manifests
+  require, and that the minimum CI job runs the minimum supported Home
+  Assistant (#58).
+- End-to-end test with the official MCP Python SDK 2.x client.
+
+### Changed
+
+- A request with an `Origin` header gets `403` unless the origin is Home
+  Assistant's own internal or external URL or an allowed browser origin.
+  Requests without `Origin` (server-side clients) are unaffected (#51).
+- An `MCP-Protocol-Version` header naming an unsupported revision gets
+  `400` with a JSON-RPC `-32022` error listing the supported ones, as the
+  official MCP SDK server answers. `initialize` is exempt, and a missing
+  header is still accepted. MCP 2026-07-28 clients probing
+  `server/discover` now get this answer and fall back to `initialize`
+  (#51).
+- `get_history` for an entity excluded from the recorder returns a
+  `history_unavailable` error instead of an empty history. If rows from
+  before the exclusion exist, they are returned with a note that newer
+  changes are missing (#53).
+
 ## [0.2.1] - 2026-12-11
 
 ### Changed

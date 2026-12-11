@@ -92,6 +92,18 @@ milestone's status changes; don't let it go stale.
   `mcp` 1.28.1, `pytest-homeassistant-custom-component` — and **latest** —
   HA 2026.12.2, `mcp` 2.3.0, HA core's own `pytest-homeassistant`.
 
+**0.3.0 — transport conformance and richer state** (2026-12-11)
+
+- `Origin` validation with an "Allowed browser origins" option, and 400 +
+  JSON-RPC -32022 for unsupported `MCP-Protocol-Version` headers (#51).
+  Verified end to end with the real mcp 2.3.0 client: its
+  `server/discover` probe gets the 400, it falls back to `initialize`, and
+  tool calls work (`tests/test_sdk_client.py`).
+- `get_state` returns `last_changed` / `last_updated` (#54).
+- `get_history` reports entities excluded from the recorder instead of an
+  empty history (#53).
+- CI checks that test pins match the installed HA's manifests (#58).
+
 **0.2.1 — minimum HA 2026.10.0, CI on both ends** (2026-12-11)
 
 - Minimum HA raised to 2026.10.0 under an explicit policy (current stable

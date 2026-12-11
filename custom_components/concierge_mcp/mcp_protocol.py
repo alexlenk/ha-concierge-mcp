@@ -26,7 +26,7 @@ import json
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.components.recorder import get_instance, history
+from homeassistant.components.recorder import get_instance, history, is_entity_recorded
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -68,7 +68,12 @@ def _filter_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
 
 GET_STATE_TOOL = types.Tool(
     name=TOOL_GET_STATE,
-    description="Get the current state and attributes of an allowlisted entity.",
+    description=(
+        "Get the current state and attributes of an allowlisted entity, plus "
+        "when the state last changed (last_changed) and when the entity was "
+        "last updated, including attribute-only changes (last_updated). "
+        "Timestamps are ISO 8601 in UTC."
+    ),
     inputSchema={
         "type": "object",
         "properties": {
@@ -192,6 +197,10 @@ def _get_state(
                     "entity_id": state.entity_id,
                     "state": state.state,
                     "attributes": _filter_attributes(dict(state.attributes)),
+                    # Same two timestamps, in the same format, as
+                    # ha-dev-tools' state serialization (issue #54).
+                    "last_changed": state.last_changed.isoformat(),
+                    "last_updated": state.last_updated.isoformat(),
                 }
             ),
         )
@@ -228,6 +237,12 @@ async def _get_history(
             "History is unavailable: the recorder integration is not running",
         )
 
+    # An entity excluded from the recorder (`recorder: exclude:`, or recording
+    # turned off for it in the UI) has no rows. Without this check the answer
+    # would be an empty history that reads like "nothing changed" (#53).
+    # is_entity_recorded is the recorder's own check, used by its UI.
+    recorded = is_entity_recorded(hass, entity_id)
+
     start_time = dt_util.utcnow() - timedelta(hours=hours)
     states_by_entity = await get_instance(hass).async_add_executor_job(
         functools.partial(
@@ -239,6 +254,12 @@ async def _get_history(
         )
     )
     states = states_by_entity.get(entity_id, [])
+    if not recorded and not states:
+        return _error_result(
+            ERROR_HISTORY_UNAVAILABLE,
+            f"History is unavailable: {entity_id} is excluded from the recorder, "
+            "so Home Assistant keeps no history for it",
+        )
 
     truncated = len(states) > MAX_HISTORY_STATES
     # Keep the most recent entries when truncating — the tail is almost
@@ -265,6 +286,14 @@ async def _get_history(
             f"of {len(states)} in this window. Ask for a shorter `hours` "
             "window if you need finer detail."
         ))
+    if not recorded:
+        # Rows from before the exclusion are still real history, but newer
+        # changes are missing — say so rather than imply the list is complete.
+        note = (
+            f"{entity_id} is now excluded from the recorder; changes after "
+            "that are not in this history."
+        )
+        payload["message"] = f"{payload['message']} {note}" if "message" in payload else note
 
     content = [types.TextContent(type="text", text=json.dumps(payload))]
     return content, False

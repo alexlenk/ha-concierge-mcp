@@ -9,6 +9,7 @@ from homeassistant.helpers import selector
 
 from . import auth
 from .const import (
+    CONF_ALLOWED_ORIGINS,
     CONF_CF_ACCESS_AUD,
     CONF_CF_ACCESS_TEAM_DOMAIN,
     CONF_CONTROL,
@@ -17,6 +18,7 @@ from .const import (
     CONF_READ,
     CONF_SECRET,
 )
+from .origin import normalize_origin
 
 
 class ConciergeMCPOptionsFlow(OptionsFlow):
@@ -38,10 +40,11 @@ class ConciergeMCPOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Offer a choice between editing the allowlist, regenerating the
-        secret, or configuring the optional Cloudflare Access auth path."""
+        secret, configuring the optional Cloudflare Access auth path, or
+        allowing extra browser origins."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["entities", "regenerate_secret", "cloudflare_access"],
+            menu_options=["entities", "regenerate_secret", "cloudflare_access", "allowed_origins"],
         )
 
     async def async_step_entities(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -132,4 +135,57 @@ class ConciergeMCPOptionsFlow(OptionsFlow):
                     ): str,
                 }
             ),
+        )
+
+    async def async_step_allowed_origins(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the extra browser origins allowed to call the endpoint.
+
+        Requests without an ``Origin`` header (server-side clients) and from
+        Home Assistant's own internal/external URL are always allowed; this
+        list is only for browser-based MCP clients on another origin (issue
+        #51). Entries are stored normalized (``scheme://host[:port]``).
+        """
+        errors: dict[str, str] = {}
+        placeholders = {"invalid": ""}
+        entered: list[str] = [
+            value.strip()
+            for value in (user_input or {}).get(CONF_ALLOWED_ORIGINS, [])
+            if isinstance(value, str) and value.strip()
+        ]
+
+        if user_input is not None:
+            normalized: list[str] = []
+            invalid: list[str] = []
+            for value in entered:
+                origin = normalize_origin(value)
+                if origin is None:
+                    invalid.append(value)
+                elif origin not in normalized:
+                    normalized.append(origin)
+            if not invalid:
+                new_options = {**self.config_entry.options, CONF_ALLOWED_ORIGINS: normalized}
+                return self.async_create_entry(data=new_options)
+            errors[CONF_ALLOWED_ORIGINS] = "invalid_origin"
+            placeholders["invalid"] = ", ".join(invalid)
+
+        default = (
+            entered
+            if user_input is not None
+            else list(self.config_entry.options.get(CONF_ALLOWED_ORIGINS, []))
+        )
+        return self.async_show_form(
+            step_id="allowed_origins",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_ALLOWED_ORIGINS, default=default): selector.TextSelector(
+                        selector.TextSelectorConfig(
+                            type=selector.TextSelectorType.URL, multiple=True
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
         )
