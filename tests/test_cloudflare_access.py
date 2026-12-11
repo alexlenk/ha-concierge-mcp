@@ -16,7 +16,6 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.concierge_mcp import cloudflare_access
 from custom_components.concierge_mcp.const import (
@@ -24,6 +23,7 @@ from custom_components.concierge_mcp.const import (
     CONF_CF_ACCESS_TEAM_DOMAIN,
     DOMAIN,
 )
+from tests.harness import MockConfigEntry
 
 TEAM_DOMAIN = "myteam"
 AUD = "test-aud-tag"

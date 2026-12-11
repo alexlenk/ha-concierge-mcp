@@ -66,7 +66,7 @@ design document in this repo for what's planned for v2).
 
 ## Installation (HACS)
 
-Requires Home Assistant 2025.10.0 or newer.
+Requires Home Assistant 2026.10.0 or newer.
 
 1. HACS → Integrations → ⋮ → Custom repositories → add this repository
    URL, category "Integration".
@@ -193,12 +193,20 @@ and (
 ```
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements_test.txt
+pip install -r requirements_test_latest.txt
 pytest tests/ --cov=custom_components.concierge_mcp
 ```
 
-Tests run fully offline against `pytest-homeassistant-custom-component`
-— no live Home Assistant instance or network access required.
+Python 3.14.2 or newer is required (the Home Assistant versions under test
+need it). `requirements_test_latest.txt` installs the current Home Assistant
+with its own test harness, `pytest-homeassistant`.
+`requirements_test_minimum.txt` installs the oldest supported Home Assistant
+with `pytest-homeassistant-custom-component` instead. CI runs the suite
+against both. Use a separate virtual environment for each: the two harnesses
+must not be installed together.
+
+Tests run fully offline — no live Home Assistant instance or network access
+required.
 
 ## Project docs
 

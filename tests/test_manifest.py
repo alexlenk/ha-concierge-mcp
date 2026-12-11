@@ -32,13 +32,13 @@ def _version_tuple(value: str) -> tuple[int, ...]:
 def test_mcp_floor_does_not_exceed_core_pin_of_minimum_ha() -> None:
     """The oldest supported HA must already satisfy the mcp floor.
 
-    HA 2025.10.0's core mcp_server pins mcp==1.14.1. If the floor were above
+    HA 2026.10.0's core mcp_server pins mcp==1.28.1. If the floor were above
     the pin of the minimum supported HA version, installing this integration
     there would upgrade mcp under core's mcp_server — the failure mode of
     issue #42 in the other direction. Update this table when raising
     hacs.json's minimum.
     """
-    core_mcp_pin = {"2025.10.0": "1.14.1"}
+    core_mcp_pin = {"2026.10.0": "1.28.1"}
     floor = MANIFEST["requirements"][0].removeprefix("mcp>=")
     pinned = core_mcp_pin[HACS["homeassistant"]]
     assert _version_tuple(floor) <= _version_tuple(pinned)

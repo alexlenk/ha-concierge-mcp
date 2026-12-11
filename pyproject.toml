@@ -1,4 +1,9 @@
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# respx's own pytest plugin imports httpx before Home Assistant 2026.11+ can
+# alias it at import time, which aborts the run under pytest-homeassistant
+# (that harness's README asks for exactly this). Nothing here uses the
+# respx_mock fixture; the older harness runs fine without it too.
+addopts = "-p no:respx"
 testpaths = ["tests"]
 pythonpath = ["."]

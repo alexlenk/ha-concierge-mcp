@@ -7,10 +7,9 @@ falls back to ``hass.auth``.
 """
 from __future__ import annotations
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
 from custom_components.concierge_mcp import auth
 from custom_components.concierge_mcp.const import DOMAIN
+from tests.harness import MockConfigEntry
 
 
 def _entry(secret: str) -> MockConfigEntry:

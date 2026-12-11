@@ -4,10 +4,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.components.recorder.common import (
-    async_wait_recording_done,
-)
 
 from custom_components.concierge_mcp import mcp_protocol
 from custom_components.concierge_mcp.const import (
@@ -18,6 +14,7 @@ from custom_components.concierge_mcp.const import (
     TOOL_GET_STATE,
     TOOL_LIST_ENTITIES,
 )
+from tests.harness import MockConfigEntry, async_wait_recording_done
 
 
 def _entry(hass, entities):

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import pytest
 import voluptuous as vol
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.concierge_mcp import allowlist
 from custom_components.concierge_mcp.const import DOMAIN
+from tests.harness import MockConfigEntry
 
 
 def _entry(entities: list[dict]) -> MockConfigEntry:

@@ -29,7 +29,7 @@ CF_ACCESS_JWKS_LIFESPAN_SECONDS = 3600
 
 MCP_SERVER_NAME = "concierge-mcp"
 # Must match manifest.json's "version" (tests/test_manifest.py enforces this).
-MCP_SERVER_VERSION = "0.2.0"
+MCP_SERVER_VERSION = "0.2.1"
 # Newest MCP revision this endpoint answers `initialize` with. Per the spec's
 # version negotiation, an unsupported requested version gets this one back.
 MCP_PROTOCOL_VERSION = "2025-11-25"

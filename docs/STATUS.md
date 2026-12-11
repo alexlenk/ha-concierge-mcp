@@ -85,8 +85,19 @@ milestone's status changes; don't let it go stale.
 - Tagged releases exist (v0.1.0 onward); HACS installs from them.
 - Dependabot ignores the test pins that must equal the manifests of the
   HA version under test (`mcp`, `aiohttp_sse`, `anyio`, the `conversation`
-  and `recorder` requirements). Those move together with
-  `pytest-homeassistant-custom-component`, by hand (#44).
+  and `recorder` requirements). Those move together with the harness, by
+  hand. `pytest-homeassistant-custom-component` (minimum job) is frozen
+  until the minimum HA is raised.
+- `test.yml` runs the suite twice (#44, #55): **minimum** — HA 2026.10.4,
+  `mcp` 1.28.1, `pytest-homeassistant-custom-component` — and **latest** —
+  HA 2026.12.2, `mcp` 2.3.0, HA core's own `pytest-homeassistant`.
+
+**0.2.1 — minimum HA 2026.10.0, CI on both ends** (2026-12-11)
+
+- Minimum HA raised to 2026.10.0 under an explicit policy (current stable
+  plus the two prior minors, design document §12.3).
+- CI tests the minimum (HA 2026.10.4, `mcp` 1.28.1) and the latest
+  (HA 2026.12.2, `mcp` 2.3.0) release; 133 tests, 100% coverage on both.
 
 **0.2.0 — review and hardening** (2026-12-10)
 
@@ -115,7 +126,6 @@ milestone's status changes; don't let it go stale.
 | [#3](https://github.com/alexlenk/ha-concierge-mcp/issues/3) | v2: Add call_service (control) tool support | §8.4, §8.8 |
 | [#4](https://github.com/alexlenk/ha-concierge-mcp/issues/4) | v2: Multiple guest profiles | §8.2, §8.8, §17.2 |
 | [#6](https://github.com/alexlenk/ha-concierge-mcp/issues/6) | Optional: domain-wildcard allowlist entries | §8.3, §17.1 |
-| [#44](https://github.com/alexlenk/ha-concierge-mcp/issues/44) | CI: test against HA 2026.11+ / mcp 2.x once a harness release exists | §11, §13 |
 
 Plus the follow-ups filed during the 0.2.0 review (see the issue tracker).
 None of these block using the integration for its v1 scope (read-only,
@@ -132,7 +142,7 @@ single guest profile). The design doc is explicit that several should
   first (its own `requires_dist` pins an exact `homeassistant==` version —
   check that pin via PyPI's JSON API, not `pip index versions`, which
   returned a stale/truncated list in this environment), then add `mcp`
-  separately. `requirements_test.txt` reflects a known-good, verified
+  separately. The `requirements_test_*.txt` files reflect a known-good, verified
   combination as of this write-up; don't assume it'll resolve cleanly
   forever without re-checking.
 - **The cross-integration isolation test needs upstream `mcp_server`'s own
@@ -154,8 +164,9 @@ single guest profile). The design doc is explicit that several should
     `"single_instance_allowed"`, before `async_step_user` ever runs — a
     manual `_async_current_entries()` check in the config flow was dead
     code and has been removed.
-- `hacs.json`'s `"homeassistant"` minimum (2025.10.0 since 0.2.0) is
-  bounded by the `mcp` floor: core's `mcp_server` pins an exact `mcp` per
-  HA release, and the floor in `manifest.json` must not exceed the pin of
-  the oldest supported HA (§13). Revisit both together during each upstream
-  sync review (issue #2).
+- `hacs.json`'s `"homeassistant"` minimum (2026.10.0; policy: current
+  stable plus the two prior minors, §12.3) is also bounded by the `mcp`
+  floor: core's `mcp_server` pins an exact `mcp` per HA release, and the
+  floor in `manifest.json` must not exceed the pin of the oldest supported
+  HA (§13). Revisit both together during each upstream sync review
+  (issue #2), and move `requirements_test_minimum.txt` with the minimum.

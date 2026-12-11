@@ -1,3 +1,11 @@
+# Test environment for the OLDEST supported Home Assistant (hacs.json's
+# "homeassistant" minimum, 2026.10.0). CI job "pytest (minimum HA)".
+# The companion file requirements_test_latest.txt covers current HA.
+#
+# pytest-homeassistant-custom-component is the community harness. It ends at
+# HA 2026.10.x (0.13.375 -> homeassistant==2026.10.4, the last 2026.10 patch);
+# from 2026.11 on HA core publishes its own harness, pytest-homeassistant.
+# Do not install both harnesses into one environment.
 pytest-homeassistant-custom-component==0.13.375
 # The integration itself only requires mcp>=1.1.2 (see manifest.json; it must
 # never cap, downgrade or upgrade the mcp that HA core's mcp_server owns,

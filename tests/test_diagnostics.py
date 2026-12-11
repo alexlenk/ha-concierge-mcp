@@ -1,10 +1,9 @@
 """The secret must never be exportable via a diagnostics download."""
 from __future__ import annotations
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
 from custom_components.concierge_mcp import diagnostics
 from custom_components.concierge_mcp.const import DOMAIN
+from tests.harness import MockConfigEntry
 
 
 async def test_secret_is_redacted_from_diagnostics(hass) -> None:

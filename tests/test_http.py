@@ -17,7 +17,6 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.concierge_mcp.const import (
     API_URL,
@@ -28,6 +27,7 @@ from custom_components.concierge_mcp.const import (
     MCP_PROTOCOL_VERSION,
     RATE_LIMIT_MAX_FAILURES,
 )
+from tests.harness import MockConfigEntry
 
 # This module sets the domain up for real via hass.config_entries.async_setup,
 # which requires the loader to be able to discover custom_components.
