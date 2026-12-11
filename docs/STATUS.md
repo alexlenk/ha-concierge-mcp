@@ -92,6 +92,13 @@ milestone's status changes; don't let it go stale.
   `mcp` 1.28.1, `pytest-homeassistant-custom-component` — and **latest** —
   HA 2026.12.2, `mcp` 2.3.0, HA core's own `pytest-homeassistant`.
 
+**0.2.1 — minimum HA 2026.10.0, CI on both ends** (2026-12-11)
+
+- Minimum HA raised to 2026.10.0 under an explicit policy (current stable
+  plus the two prior minors, design document §12.3).
+- CI tests the minimum (HA 2026.10.4, `mcp` 1.28.1) and the latest
+  (HA 2026.12.2, `mcp` 2.3.0) release; 133 tests, 100% coverage on both.
+
 **0.2.0 — review and hardening** (2026-12-10)
 
 - Per-client-IP backoff after repeated failed authentication (#5,

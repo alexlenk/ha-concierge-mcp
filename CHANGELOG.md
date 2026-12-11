@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
 ### Changed
 
 - Minimum supported Home Assistant raised to 2026.10.0 (was 2025.10.0). The
